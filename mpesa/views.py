@@ -1,337 +1,219 @@
+import hmac
 import logging
-import requests
-import base64
-import threading
-from datetime import datetime
+
+from django.conf import settings
 from django.utils import timezone
-from rest_framework.views import APIView
-from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny
-from django.conf import settings
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
-from mpesa.utils import get_access_token
-from mpesa.models import MpesaBody
-from mpesa.serializers import MpesaBodySerializer
 from bookings.models import Booking
-from bookings.utils import send_booking_confirmation_email
-from tickets.models import Ticket
-from tickets.dispatch import dispatch_ticket_confirmation
+from bookings.payments import amount_to_charge, confirm_payment, mark_payment_failed
+from mpesa import daraja
+from mpesa.models import MpesaBody
+from notifications.phone import is_kenyan_mobile, normalize_phone_e164
 
 logger = logging.getLogger(__name__)
 
 
 class MpesaPaymentCreateView(APIView):
+    """
+    Start an M-Pesa STK push for a booking.
+    Endpoint: POST /api/v1/mpesa/pay/  {"booking_code": "...", "phone_number": "07..."}
+    """
+
     permission_classes = [AllowAny]
+    throttle_scope = "mpesa_pay"
 
     def post(self, request, *args, **kwargs):
-        try:
-            booking_code = request.data.get("booking_code")
-            phone_number = request.data.get("phone_number")
+        booking_code = (request.data.get("booking_code") or "").strip()
+        phone_number = normalize_phone_e164(request.data.get("phone_number"))
 
-            if not booking_code:
-                logger.error("Booking code is required")
-                return Response(
-                    {"error": "Booking code is required"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            if not phone_number:
-                logger.error("Phone number is required")
-                return Response(
-                    {"error": "Phone number is required"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            booking = Booking.objects.get(booking_code=booking_code)
-
-            if booking.payment_status == "Completed":
-                logger.error("Booking already paid")
-                return Response(
-                    {"error": "Booking already paid"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            if booking.status != "PENDING" or booking.payment_status != "PENDING":
-                logger.error("Booking is not in PENDING state")
-                return Response(
-                    {"error": "Booking is not in a valid state for payment"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            # Validate M-Pesa credentials
-            if not all(
-                [
-                    settings.MPESA_CONSUMER_KEY,
-                    settings.MPESA_CONSUMER_SECRET,
-                    settings.MPESA_SHORTCODE,
-                    settings.MPESA_PASSKEY,
-                ]
-            ):
-                logger.error("M-Pesa credentials not configured")
-                return Response(
-                    {"error": "M-Pesa credentials not configured"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            # Get access token
-            try:
-                access_token = get_access_token(
-                    access_token_url=f"{settings.MPESA_API_URL}/oauth/v1/generate?grant_type=client_credentials",
-                    consumer_key=settings.MPESA_CONSUMER_KEY,
-                    consumer_secret=settings.MPESA_CONSUMER_SECRET,
-                )
-            except ValueError as e:
-                logger.error(f"M-Pesa authentication failed: {str(e)}")
-                return Response(
-                    {"error": f"Authentication failed: {str(e)}"},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
-
-            # Prepare STK Push payload
-            timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-            password = base64.b64encode(
-                f"{settings.MPESA_SHORTCODE}{settings.MPESA_PASSKEY}{timestamp}".encode()
-            ).decode()
-
-            payload = {
-                "BusinessShortCode": settings.MPESA_SHORTCODE,
-                "Password": password,
-                "Timestamp": timestamp,
-                "TransactionType": "CustomerPayBillOnline",
-                "Amount": int(booking.amount),
-                "PartyA": phone_number,
-                "PartyB": settings.MPESA_SHORTCODE,
-                "PhoneNumber": phone_number,
-                "CallBackURL": settings.MPESA_CALLBACK_URL,
-                "AccountReference": booking_code,
-                "TransactionDesc": "ShereheTickets",
-            }
-
-            headers = {
-                "Authorization": f"Bearer {access_token}",
-                "Content-Type": "application/json",
-            }
-
-            try:
-                response = requests.post(
-                    f"{settings.MPESA_API_URL}/mpesa/stkpush/v1/processrequest",
-                    json=payload,
-                    headers=headers,
-                )
-                response_data = response.json()
-                logger.info(f"M-Pesa STK Push response: {response_data}")
-
-                if response_data.get("ResponseCode") == "0":
-                    # FIXED: Save CheckoutRequestID to the correct field
-                    booking.checkout_request_id = response_data.get("CheckoutRequestID")
-                    booking.callback_url = settings.MPESA_CALLBACK_URL
-                    booking.payment_method = "M-Pesa STK Push"
-                    booking.mpesa_phone_number = phone_number
-                    booking.save()
-
-                    return Response(
-                        {
-                            "merchant_request_id": response_data.get(
-                                "MerchantRequestID"
-                            ),
-                            "checkout_request_id": response_data.get(
-                                "CheckoutRequestID"
-                            ),
-                            "response_description": response_data.get(
-                                "ResponseDescription"
-                            ),
-                            "customer_message": response_data.get("CustomerMessage"),
-                        },
-                        status=status.HTTP_200_OK,
-                    )
-                else:
-                    logger.error(f"M-Pesa STK Push failed: {response_data}")
-                    return Response(
-                        {
-                            "error": response_data.get(
-                                "errorMessage", "STK Push request failed"
-                            )
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-
-            except requests.RequestException as e:
-                logger.error(f"M-Pesa STK Push request exception: {str(e)}")
-                return Response(
-                    {"error": f"STK Push request failed: {str(e)}"},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
-
-        except Booking.DoesNotExist:
-            logger.error("Booking not found")
+        if not booking_code:
+            return Response({"error": "Booking code is required"}, status=status.HTTP_400_BAD_REQUEST)
+        if not is_kenyan_mobile(phone_number):
             return Response(
-                {"error": "Booking not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        except Exception as e:
-            logger.error(f"Unexpected error in MpesaPaymentCreateView: {str(e)}")
-            return Response(
-                {"error": "An unexpected error occurred"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                {"error": "Enter a Safaricom number, e.g. 0712345678 or 254712345678."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
+        booking = (
+            Booking.objects.select_related("ticket_type", "ticket_type__event")
+            .filter(booking_code=booking_code)
+            .first()
+        )
+        if not booking:
+            return Response({"error": "Booking not found"}, status=status.HTTP_404_NOT_FOUND)
 
-class MpesaCallbackView(APIView):
-    permission_classes = [AllowAny]
+        if booking.payment_status == "COMPLETED":
+            return Response({"error": "Booking already paid"}, status=status.HTTP_400_BAD_REQUEST)
 
-    def post(self, request, *args, **kwargs):
-        body = request.data
-
-        if not body:
-            logger.error("Invalid or empty callback data")
-            return Response(status=status.HTTP_400_BAD_REQUEST)
-
-        # Save raw callback for debugging
-        MpesaBody.objects.create(body=body)
-
-        stk_callback = body.get("Body", {}).get("stkCallback", {})
-        checkout_request_id = stk_callback.get("CheckoutRequestID")
-
-        if not checkout_request_id:
-            logger.error("Missing CheckoutRequestID in callback")
+        # A FAILED payment can be retried while the booking still holds its seats.
+        if booking.status != "PENDING" or booking.payment_status not in ("PENDING", "FAILED"):
             return Response(
-                {"ResultCode": 1, "ResultDesc": "Invalid callback data"},
+                {"error": "This booking can no longer be paid. Please make a new booking."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if booking.is_hold_expired:
+            return Response(
+                {
+                    "error": "This booking expired because it wasn't paid within "
+                    f"{settings.PAYMENT_TIMEOUT_MINUTES} minutes. Please make a new booking."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        amount = amount_to_charge(booking)
+        if amount <= 0:
+            # Free ticket (free tier or 100% coupon): no M-Pesa needed.
+            booking, _ = confirm_payment(
+                booking.pk, amount_paid=0, method="Free", description="Free ticket"
+            )
+            return Response(
+                {"free": True, "customer_message": "Your free tickets are confirmed."},
                 status=status.HTTP_200_OK,
+            )
+
+        if not daraja.credentials_configured():
+            logger.error("M-Pesa credentials not configured")
+            return Response(
+                {"error": "Payments are temporarily unavailable. Please try again later."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
         try:
-            booking = Booking.objects.get(checkout_request_id=checkout_request_id)
-        except Booking.DoesNotExist:
-            logger.error(
-                f"Booking not found for CheckoutRequestID: {checkout_request_id}"
+            data = daraja.stk_push(
+                amount=amount, phone=phone_number, account_reference=booking.booking_code
             )
+        except daraja.DarajaError as exc:
+            logger.error("STK push failed for %s: %s", booking.booking_code, exc)
             return Response(
-                {"ResultCode": 0, "ResultDesc": "Booking not found"},
-                status=status.HTTP_200_OK,
+                {"error": "Could not reach M-Pesa. Please try again."},
+                status=status.HTTP_502_BAD_GATEWAY,
             )
 
-        # Prevent duplicate processing
-        if booking.payment_status == "Completed":
-            logger.info(
-                f"Booking {booking.booking_code} already processed, skipping duplicate callback"
-            )
+        logger.info("M-Pesa STK push response for %s: %s", booking.booking_code, data)
+        if str(data.get("ResponseCode")) != "0":
             return Response(
-                {"ResultCode": 0, "ResultDesc": "Already processed"},
-                status=status.HTTP_200_OK,
+                {"error": data.get("errorMessage") or data.get("ResponseDescription") or "STK push failed"},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # FIXED: Compare ResultCode as integer (M-Pesa sends 0 as int, not string)
-        result_code = stk_callback.get("ResultCode")
-
-        if result_code != 0:  # Critical fix: was comparing to "0" (string)
-            booking.status = "CANCELLED"
-            booking.payment_status = "FAILED"
-            booking.payment_status_description = stk_callback.get(
-                "ResultDesc", "Payment failed"
-            )
-            frontend_url = f"{settings.SITE_URL}/payment/{booking.reference}/failure"
-            booking.redirect_url = frontend_url
-            booking.save()
-
-            logger.warning(
-                f"Payment FAILED for booking {booking.reference} | ResultCode: {result_code}"
-            )
-            return Response(
-                {"ResultCode": 0, "ResultDesc": "Payment failed acknowledged"},
-                status=status.HTTP_200_OK,
-            )
-
-        # SUCCESS PATH
-        metadata_items = stk_callback.get("CallbackMetadata", {}).get("Item", [])
-
-        confirmation_code = next(
-            (
-                item.get("Value")
-                for item in metadata_items
-                if item.get("Name") == "MpesaReceiptNumber"
-            ),
-            None,
+        Booking.objects.filter(pk=booking.pk).update(
+            checkout_request_id=data.get("CheckoutRequestID"),
+            callback_url="(secret)",
+            payment_method="M-Pesa STK Push",
+            mpesa_phone_number=phone_number,
+            amount_charged=amount,
+            stk_requested_at=timezone.now(),
+            payment_status="PENDING",
+            payment_status_description="Waiting for M-Pesa PIN",
+            updated_at=timezone.now(),
         )
-        payment_account = next(
-            (
-                item.get("Value")
-                for item in metadata_items
-                if item.get("Name") == "PhoneNumber"
-            ),
-            None,
-        )
-
-        booking.status = "CONFIRMED"
-        booking.payment_status = "COMPLETED"
-        booking.payment_date = timezone.now()
-        booking.mpesa_receipt_number = confirmation_code
-        booking.payment_account = payment_account
-        booking.save()
-
-        # Create tickets if not already created
-        if not Ticket.objects.filter(booking=booking).exists():
-            logger.info(
-                f"Creating {booking.quantity} tickets for booking {booking.booking_code}"
-            )
-            for _ in range(booking.quantity):
-                Ticket.objects.create(
-                    booking=booking,
-                    ticket_type=booking.ticket_type,
-                )
-
-            # Update ticket type availability
-            ticket_type = booking.ticket_type
-            if ticket_type.is_limited and ticket_type.quantity_available is not None:
-                ticket_type.quantity_available -= booking.quantity
-                ticket_type.save()
-                logger.info(
-                    f"Reduced availability for {ticket_type.name}: {ticket_type.quantity_available} left"
-                )
-
-            # Track affiliate / coupon ticket sales and usage
-            if booking.coupon:
-                booking.coupon.tickets_sold += booking.quantity
-                booking.coupon.usage_count += 1
-                booking.coupon.save()
-
-                # check if usage limit reached
-                if (
-                    booking.coupon.usage_limit > 0
-                    and booking.coupon.usage_count >= booking.coupon.usage_limit
-                ):
-                    booking.coupon.is_active = False
-                    booking.coupon.save()
-
-                logger.info(
-                    f"Coupon {booking.coupon.code} updated: usage_count={booking.coupon.usage_count}, tickets_sold={booking.coupon.tickets_sold}"
-                )
-
-        frontend_url = f"{settings.SITE_URL}/payment/{booking.reference}/success"
-        booking.redirect_url = frontend_url
-        booking.save()
-
-        logger.info(
-            f"Payment SUCCESSFUL for booking {booking.booking_code} | Receipt: {confirmation_code}"
-        )
-
-        # Multi-channel delivery pipeline: WhatsApp -> Fallback SMS -> Fallback Resend Email
-        threading.Thread(
-            target=dispatch_ticket_confirmation,
-            args=(booking,),
-        ).start()
-
         return Response(
             {
-                "ResultCode": 0,
-                "ResultDesc": "Payment successful",
-                "redirect_url": frontend_url,
+                "response_description": data.get("ResponseDescription"),
+                "customer_message": data.get("CustomerMessage"),
             },
             status=status.HTTP_200_OK,
         )
 
-    def get(self, request, *args, **kwargs):
-        """Endpoint to view all saved callback bodies (for debugging)"""
-        bodies = MpesaBody.objects.all().order_by("-id")
-        serializer = MpesaBodySerializer(bodies, many=True)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+
+def _metadata(stk_callback, name):
+    for item in stk_callback.get("CallbackMetadata", {}).get("Item", []) or []:
+        if item.get("Name") == name:
+            return item.get("Value")
+    return None
+
+
+def _client_ip(request):
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    return (forwarded.split(",")[0].strip() if forwarded else "") or request.META.get(
+        "REMOTE_ADDR", ""
+    )
+
+
+class MpesaCallbackView(APIView):
+    """
+    Safaricom posts the STK result here. Protections:
+    1. The URL contains MPESA_CALLBACK_SECRET (any other path is rejected).
+    2. Optional IP allow-list (MPESA_ALLOWED_CALLBACK_IPS).
+    3. A success is only honoured after Daraja's STK Query confirms it
+       (MPESA_VERIFY_WITH_QUERY) and the amount matches what was charged.
+    4. Processing is idempotent: duplicate callbacks change nothing.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = []
+
+    def post(self, request, secret=None, *args, **kwargs):
+        expected = settings.MPESA_CALLBACK_SECRET
+        if not expected or not secret or not hmac.compare_digest(str(secret), expected):
+            logger.warning("[MPESA CALLBACK] Rejected: bad secret from %s", _client_ip(request))
+            return Response(status=status.HTTP_404_NOT_FOUND)
+
+        allowed = settings.MPESA_ALLOWED_CALLBACK_IPS
+        if allowed and _client_ip(request) not in allowed:
+            logger.warning("[MPESA CALLBACK] Rejected: IP %s not allowed", _client_ip(request))
+            return Response(status=status.HTTP_403_FORBIDDEN)
+
+        body = request.data
+        if not isinstance(body, dict) or not body:
+            return Response(status=status.HTTP_400_BAD_REQUEST)
+
+        MpesaBody.objects.create(body=body)  # raw copy for audits (admin only)
+
+        stk_callback = body.get("Body", {}).get("stkCallback", {}) or {}
+        checkout_request_id = stk_callback.get("CheckoutRequestID")
+        ack = {"ResultCode": 0, "ResultDesc": "Accepted"}
+        if not checkout_request_id:
+            return Response(ack, status=status.HTTP_200_OK)
+
+        booking = Booking.objects.filter(checkout_request_id=checkout_request_id).first()
+        if not booking:
+            logger.error("[MPESA CALLBACK] No booking for CheckoutRequestID %s", checkout_request_id)
+            return Response(ack, status=status.HTTP_200_OK)
+        if booking.payment_status == "COMPLETED":
+            return Response(ack, status=status.HTTP_200_OK)
+
+        try:
+            result_code = int(stk_callback.get("ResultCode"))
+        except (TypeError, ValueError):
+            result_code = -1
+
+        if result_code != 0:
+            mark_payment_failed(booking.pk, stk_callback.get("ResultDesc", "Payment failed"))
+            logger.info("[MPESA CALLBACK] Booking %s failed: %s", booking.booking_code, result_code)
+            return Response(ack, status=status.HTTP_200_OK)
+
+        receipt = _metadata(stk_callback, "MpesaReceiptNumber")
+        amount = _metadata(stk_callback, "Amount")
+        payer = _metadata(stk_callback, "PhoneNumber")
+
+        if settings.MPESA_VERIFY_WITH_QUERY:
+            result = daraja.stk_query(checkout_request_id)
+            if result.state == "FAILED":
+                logger.error(
+                    "[MPESA CALLBACK] Success callback for %s NOT confirmed by STK Query (%s). Ignored.",
+                    booking.booking_code,
+                    result.result_code,
+                )
+                mark_payment_failed(booking.pk, result.description or "Payment not confirmed")
+                return Response(ack, status=status.HTTP_200_OK)
+            if result.state == "PENDING":
+                # Daraja couldn't confirm yet. Keep the details; run_worker retries the query.
+                Booking.objects.filter(pk=booking.pk).update(
+                    payment_status_description="Awaiting M-Pesa confirmation",
+                    amount_paid=amount,
+                    payment_account=str(payer) if payer else None,
+                    confirmation_code=receipt,
+                    updated_at=timezone.now(),
+                )
+                return Response(ack, status=status.HTTP_200_OK)
+
+        confirm_payment(
+            booking.pk, receipt=receipt, amount_paid=amount, payer_phone=payer
+        )
+        return Response(ack, status=status.HTTP_200_OK)

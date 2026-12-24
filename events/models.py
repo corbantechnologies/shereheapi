@@ -1,7 +1,7 @@
 from django.db import models
 from django.contrib.auth import get_user_model
 from cloudinary.models import CloudinaryField
-from django.core.validators import MinValueValidator
+from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils.text import slugify
 
 from accounts.abstracts import UniversalIdModel, TimeStampedModel, ReferenceModel
@@ -9,6 +9,16 @@ from company.models import Company
 from events.utils import generate_event_code
 
 User = get_user_model()
+
+# Unambiguous characters (no 0/O, 1/I/L) so gate staff can type the PIN.
+GATE_PIN_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+
+def generate_gate_passcode():
+    import secrets
+
+    return "SH-" + "".join(secrets.choice(GATE_PIN_ALPHABET) for _ in range(8))
+
 
 
 class Event(UniversalIdModel, TimeStampedModel, ReferenceModel):
@@ -55,7 +65,7 @@ class Event(UniversalIdModel, TimeStampedModel, ReferenceModel):
         help_text="Event Category (e.g. Music & Concerts, Festivals, Tech & Business)",
     )
     gate_passcode = models.CharField(
-        max_length=12,
+        max_length=20,
         blank=True,
         null=True,
         help_text="PIN for gate staff to scan tickets without login",
@@ -64,7 +74,8 @@ class Event(UniversalIdModel, TimeStampedModel, ReferenceModel):
         max_digits=5,
         decimal_places=2,
         default=3.50,
-        help_text="Platform commission fee percentage (default 3.5%)",
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        help_text="Platform commission fee percentage (default 3.5%). Set by Sherehe admins only.",
     )
 
     class Meta:
@@ -76,7 +87,6 @@ class Event(UniversalIdModel, TimeStampedModel, ReferenceModel):
         return self.name
 
     def save(self, *args, **kwargs):
-        import secrets
         if not self.identity:
             base_identity = slugify(self.name)
             identity = base_identity
@@ -87,7 +97,7 @@ class Event(UniversalIdModel, TimeStampedModel, ReferenceModel):
             self.identity = identity
 
         if not self.gate_passcode:
-            self.gate_passcode = f"SH-{secrets.randbelow(90000) + 10000}"
+            self.gate_passcode = generate_gate_passcode()
 
         super().save(*args, **kwargs)
 
@@ -122,6 +132,17 @@ class PayoutRequest(UniversalIdModel, TimeStampedModel, ReferenceModel):
         verbose_name = "Payout Request"
         verbose_name_plural = "Payout Requests"
         ordering = ["-created_at"]
+
+    # Allowed status changes. DISBURSED and REJECTED are final.
+    TRANSITIONS = {
+        "PENDING": {"APPROVED", "REJECTED"},
+        "APPROVED": {"DISBURSED", "REJECTED"},
+        "DISBURSED": set(),
+        "REJECTED": set(),
+    }
+
+    def can_transition_to(self, new_status):
+        return new_status in self.TRANSITIONS.get(self.status, set())
 
     def __str__(self):
         return f"{self.event.name} - KES {self.net_payout_amount} ({self.status})"

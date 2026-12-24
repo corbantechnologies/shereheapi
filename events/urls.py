@@ -1,6 +1,10 @@
 from django.urls import path
 
-from events.views import EventListCreateView, EventRetrieveUpdateDestroyView
+from events.views import (
+    EventListCreateView,
+    EventRetrieveUpdateDestroyView,
+    GatePasscodeRotateView,
+)
 from tickets.scan_views import (
     TicketScanView,
     GateStatsView,
@@ -19,6 +23,17 @@ app_name = "events"
 
 urlpatterns = [
     path("", EventListCreateView.as_view(), name="event-list-create"),
+    # Fixed paths must come before "<str:event_code>/" or they are treated as event codes.
+    path(
+        "platform-stats/",
+        PlatformAdminStatsView.as_view(),
+        name="platform-admin-stats",
+    ),
+    path(
+        "payouts/<str:reference>/",
+        AdminPayoutActionView.as_view(),
+        name="admin-payout-action",
+    ),
     path(
         "<str:event_code>/",
         EventRetrieveUpdateDestroyView.as_view(),
@@ -55,14 +70,9 @@ urlpatterns = [
         name="event-payout-request",
     ),
     path(
-        "platform-stats/",
-        PlatformAdminStatsView.as_view(),
-        name="platform-admin-stats",
-    ),
-    path(
-        "payouts/<str:reference>/",
-        AdminPayoutActionView.as_view(),
-        name="admin-payout-action",
+        "<str:event_code>/gate-passcode/rotate/",
+        GatePasscodeRotateView.as_view(),
+        name="event-gate-passcode-rotate",
     ),
 ]
 

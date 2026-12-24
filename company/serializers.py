@@ -35,6 +35,22 @@ class CompanySerializer(serializers.ModelSerializer):
             "company_events",
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        is_owner = bool(
+            user
+            and user.is_authenticated
+            and (user.is_superuser or instance.manager_id == user.pk)
+        )
+        if not is_owner:
+            # The public only sees published events, and no contact details beyond the profile.
+            data["company_events"] = [
+                e for e in data.get("company_events", []) if e.get("is_published")
+            ]
+        return data
+
     def create(self, validated_data):
         company = super().create(validated_data)
         send_company_created_email(company.manager, company)

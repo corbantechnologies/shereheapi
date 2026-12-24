@@ -1,4 +1,7 @@
+import hmac
 import logging
+
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -12,30 +15,80 @@ from tickettypes.models import TicketType
 logger = logging.getLogger(__name__)
 
 
+GATE_MAX_FAILURES = 10  # wrong PINs per event per IP ...
+GATE_LOCKOUT_SECONDS = 15 * 60  # ... before that IP is locked out for 15 minutes
+
+
+def _client_ip(request):
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    return (forwarded.split(",")[0].strip() if forwarded else "") or request.META.get(
+        "REMOTE_ADDR", ""
+    )
+
+
+def is_organizer(request, event):
+    user = request.user
+    return bool(
+        user and user.is_authenticated and (user.is_superuser or event.manager_id == user.pk)
+    )
+
+
 def check_gate_authorization(request, event):
     """
-    Check if request is authorized to perform gate operations:
-    1. Authenticated user who is event manager or superuser.
-    2. Or request provides valid 'gate_passcode' matching event.gate_passcode.
+    Gate operations are allowed for:
+    1. the event's organizer (or a superuser), logged in; or
+    2. gate staff sending the event's gate PIN in the X-Gate-Passcode header
+       (or "gate_passcode" in a POST body). PINs in the URL are not accepted, because
+       URLs end up in logs and browser history.
+    Wrong PINs are counted per event and IP and lock the IP out for 15 minutes.
     """
-    if request.user and request.user.is_authenticated:
-        if request.user.is_superuser or event.manager == request.user:
-            return True, "Authenticated Organizer"
+    if is_organizer(request, event):
+        return True, "Authenticated Organizer"
 
-    passcode = (
-        request.data.get("gate_passcode")
-        or request.query_params.get("gate_passcode")
-        or request.headers.get("X-Gate-Passcode")
+    fail_key = f"gate-fail:{event.pk}:{_client_ip(request)}"
+    if (cache.get(fail_key) or 0) >= GATE_MAX_FAILURES:
+        return False, "Too many wrong PINs. Try again in 15 minutes."
+
+    passcode = request.headers.get("X-Gate-Passcode") or (
+        request.data.get("gate_passcode") if request.method == "POST" else None
     )
     if passcode and event.gate_passcode:
-        if passcode.strip().upper() == event.gate_passcode.strip().upper():
+        if hmac.compare_digest(
+            str(passcode).strip().upper(), event.gate_passcode.strip().upper()
+        ):
             return True, "Authorized via Passcode"
 
+    if passcode:
+        try:
+            cache.incr(fail_key)
+        except ValueError:
+            cache.set(fail_key, 1, GATE_LOCKOUT_SECONDS)
     return False, "Invalid gate authorization"
+
+
+def _admit(ticket, gate_station, user):
+    """
+    Mark the ticket used only if it is still unused, in one UPDATE, so two gates
+    scanning the same ticket at the same moment can't both admit it.
+    """
+    now = timezone.now()
+    updated = Ticket.objects.filter(pk=ticket.pk, is_used=False).update(
+        is_used=True,
+        used_at=now,
+        gate_station=gate_station,
+        scanned_by=user if user.is_authenticated else None,
+        updated_at=now,
+    )
+    if updated:
+        ticket.is_used, ticket.used_at, ticket.gate_station = True, now, gate_station
+    return bool(updated), now
 
 
 class TicketScanView(APIView):
     permission_classes = [AllowAny]
+    # Busy gates share one venue IP, so the general rate limits are off here.
+    # Wrong PINs are limited per event and IP in check_gate_authorization().
+    throttle_classes = []
 
     def post(self, request, event_code, *args, **kwargs):
         try:
@@ -49,7 +102,7 @@ class TicketScanView(APIView):
         is_auth, auth_msg = check_gate_authorization(request, event)
         if not is_auth:
             return Response(
-                {"status": "UNAUTHORIZED", "error": "Invalid gate authorization or passcode."},
+                {"status": "UNAUTHORIZED", "error": auth_msg},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -62,21 +115,30 @@ class TicketScanView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Normalize raw_code: if full URL like https://sherehe.co.ke/tickets/<ref>/, extract <ref>
+        # QR codes hold a signed ticket code ("SHT1.<code>.<sig>"). Staff may also type
+        # the ticket code, or scan an older link-style QR (".../tickets/<reference>/").
         clean_code = str(raw_code).strip()
-        if "/tickets/" in clean_code:
-            clean_code = clean_code.split("/tickets/")[-1].strip("/").strip()
-
-        # Find ticket by reference or ticket_code
-        ticket = (
-            Ticket.objects.select_related("booking", "ticket_type")
-            .filter(reference=clean_code)
-            .first()
-        )
-        if not ticket:
+        code, signed = Ticket.parse_qr_payload(clean_code)
+        ticket = None
+        if signed and code is None:
+            clean_code = clean_code[:120]
+        elif signed:
             ticket = (
-                Ticket.objects.select_related("booking", "ticket_type")
-                .filter(ticket_code=clean_code)
+                Ticket.objects.select_related("booking", "ticket_type", "ticket_type__event")
+                .filter(ticket_code=code)
+                .first()
+            )
+        else:
+            if "/tickets/" in clean_code:
+                clean_code = clean_code.split("/tickets/")[-1].strip("/").strip()
+            ticket = (
+                Ticket.objects.select_related("booking", "ticket_type", "ticket_type__event")
+                .filter(reference=clean_code)
+                .first()
+                or Ticket.objects.select_related(
+                    "booking", "ticket_type", "ticket_type__event"
+                )
+                .filter(ticket_code=clean_code.upper())
                 .first()
             )
 
@@ -161,14 +223,31 @@ class TicketScanView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        # Valid scan - mark used
-        now = timezone.now()
-        ticket.is_used = True
-        ticket.used_at = now
-        ticket.gate_station = gate_station
-        if request.user.is_authenticated:
-            ticket.scanned_by = request.user
-        ticket.save(update_fields=["is_used", "used_at", "gate_station", "scanned_by"])
+        # Valid scan - mark used (atomically)
+        admitted, now = _admit(ticket, gate_station, request.user)
+        if not admitted:
+            ticket.refresh_from_db()
+            TicketScanLog.objects.create(
+                ticket=ticket,
+                event_code=event_code,
+                scanned_code=clean_code,
+                status="ALREADY_USED",
+                gate_station=gate_station,
+                scanned_by=request.user if request.user.is_authenticated else None,
+                notes="Scanned at another gate at the same moment",
+            )
+            return Response(
+                {
+                    "status": "ALREADY_USED",
+                    "error": "⚠️ TICKET ALREADY SCANNED!",
+                    "attendee_name": ticket.booking.name,
+                    "first_used_at": ticket.used_at,
+                    "first_gate_station": ticket.gate_station,
+                    "ticket_code": ticket.ticket_code,
+                    "reference": ticket.reference,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
         TicketScanLog.objects.create(
             ticket=ticket,
@@ -201,6 +280,9 @@ class TicketScanView(APIView):
 
 class GateStatsView(APIView):
     permission_classes = [AllowAny]
+    # Busy gates share one venue IP, so the general rate limits are off here.
+    # Wrong PINs are limited per event and IP in check_gate_authorization().
+    throttle_classes = []
 
     def get(self, request, event_code, *args, **kwargs):
         try:
@@ -253,11 +335,13 @@ class GateStatsView(APIView):
                 }
             )
 
+        organizer = is_organizer(request, event)
         return Response(
             {
                 "event_name": event.name,
                 "event_code": event.event_code,
-                "gate_passcode": event.gate_passcode,
+                # Only the organizer sees the PIN; gate staff already know it.
+                **({"gate_passcode": event.gate_passcode} if organizer else {}),
                 "total_sold": total_sold,
                 "total_checked_in": total_checked_in,
                 "remaining": remaining,
@@ -271,6 +355,9 @@ class GateStatsView(APIView):
 
 class GateAttendeeSearchView(APIView):
     permission_classes = [AllowAny]
+    # Busy gates share one venue IP, so the general rate limits are off here.
+    # Wrong PINs are limited per event and IP in check_gate_authorization().
+    throttle_classes = []
 
     def get(self, request, event_code, *args, **kwargs):
         try:
@@ -295,11 +382,11 @@ class GateAttendeeSearchView(APIView):
                 | Q(booking__phone__icontains=q)
                 | Q(booking__email__icontains=q)
                 | Q(booking__booking_code__icontains=q)
-                | Q(booking__mpesa_receipt_number__icontains=q)
                 | Q(ticket_code__icontains=q)
                 | Q(reference__icontains=q)
             )
 
+        organizer = is_organizer(request, event)
         results = []
         for t in tickets[:50]:
             results.append(
@@ -314,7 +401,10 @@ class GateAttendeeSearchView(APIView):
                     "email": t.booking.email,
                     "ticket_type": t.ticket_type.name if t.ticket_type else "General",
                     "booking_code": t.booking.booking_code,
-                    "mpesa_receipt": t.booking.mpesa_receipt_number,
+                    # M-Pesa receipts are for the organizer only, not gate staff.
+                    "mpesa_receipt": (
+                        t.booking.mpesa_receipt_number if organizer else None
+                    ),
                 }
             )
 
@@ -323,6 +413,9 @@ class GateAttendeeSearchView(APIView):
 
 class GateManualCheckInView(APIView):
     permission_classes = [AllowAny]
+    # Busy gates share one venue IP, so the general rate limits are off here.
+    # Wrong PINs are limited per event and IP in check_gate_authorization().
+    throttle_classes = []
 
     def post(self, request, event_code, *args, **kwargs):
         try:
@@ -361,13 +454,18 @@ class GateManualCheckInView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        now = timezone.now()
-        ticket.is_used = True
-        ticket.used_at = now
-        ticket.gate_station = gate_station
-        if request.user.is_authenticated:
-            ticket.scanned_by = request.user
-        ticket.save(update_fields=["is_used", "used_at", "gate_station", "scanned_by"])
+        if ticket.booking.payment_status != "COMPLETED":
+            return Response(
+                {"status": "UNPAID", "error": "Ticket is unpaid."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        admitted, now = _admit(ticket, gate_station, request.user)
+        if not admitted:
+            return Response(
+                {"status": "ALREADY_USED", "error": "Ticket already used."},
+                status=status.HTTP_409_CONFLICT,
+            )
 
         TicketScanLog.objects.create(
             ticket=ticket,

@@ -51,6 +51,35 @@ class CouponSerializer(serializers.ModelSerializer):
         valid_from = attrs.get("valid_from")
         valid_to = attrs.get("valid_to")
 
+        # Organizers can only create coupons for their own events.
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        target_event = event or (self.instance.event if self.instance else None)
+        if target_event is not None and user is not None and user.is_authenticated:
+            if not (user.is_superuser or target_event.manager_id == user.pk):
+                raise serializers.ValidationError(
+                    {"event": "You can only create coupons for your own events."}
+                )
+        if self.instance is not None and event is not None and event != self.instance.event:
+            raise serializers.ValidationError({"event": "A coupon can't be moved to another event."})
+
+        # Discount limits
+        discount_type = attrs.get(
+            "discount_type", self.instance.discount_type if self.instance else "PERCENTAGE"
+        )
+        discount_value = attrs.get(
+            "discount_value", self.instance.discount_value if self.instance else None
+        )
+        if discount_value is not None:
+            if discount_value <= 0:
+                raise serializers.ValidationError(
+                    {"discount_value": "Discount must be greater than zero."}
+                )
+            if discount_type == "PERCENTAGE" and discount_value > 100:
+                raise serializers.ValidationError(
+                    {"discount_value": "A percentage discount can't be more than 100."}
+                )
+
         # For updates, if fields are missing from the request, use the existing instance values
         if self.instance:
             if event is None:
