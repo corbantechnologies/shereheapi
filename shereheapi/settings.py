@@ -5,6 +5,7 @@ import dj_database_url
 import cloudinary
 from corsheaders.defaults import default_headers
 from decouple import config
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -14,12 +15,23 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = config("SECRET_KEY", default="django-insecure-sherehe-secret-key-prod-dev-992")
-
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = config("DEBUG", default=True, cast=bool)
+# DEBUG is off unless explicitly enabled, so a missing env var never exposes debug pages.
+DEBUG = config("DEBUG", default=False, cast=bool)
 
-ALLOWED_HOSTS = config("ALLOWED_HOSTS", default="*").split(",")
+# SECRET_KEY is required outside DEBUG. A dev-only key is used when DEBUG=True.
+SECRET_KEY = config("SECRET_KEY", default="")
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = "django-insecure-dev-only-key-do-not-use-in-production"
+    else:
+        raise ImproperlyConfigured("SECRET_KEY must be set when DEBUG is False.")
+
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in config("ALLOWED_HOSTS", default="localhost,127.0.0.1").split(",")
+    if h.strip()
+]
 
 
 
@@ -47,6 +59,7 @@ INSTALLED_APPS = [
     "leads",
     "mpesa",
     "coupons",
+    "notifications",
 ]
 
 MIDDLEWARE = [
@@ -61,11 +74,16 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-CORS_ORIGIN_WHITELIST = config("CORS_ORIGIN_WHITELIST", default="http://localhost:3000,http://127.0.0.1:3000").split(",")
+# Only the frontend origins listed here may call the API from a browser.
+CORS_ALLOWED_ORIGINS = [
+    o.strip()
+    for o in config(
+        "CORS_ALLOWED_ORIGINS", default="http://localhost:3000,http://127.0.0.1:3000"
+    ).split(",")
+    if o.strip()
+]
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_PRIVATE_NETWORK = True
-CORS_ALLOWED_ORIGINS = config("CORS_ALLOWED_ORIGINS", default="http://localhost:3000,http://127.0.0.1:3000").split(",")
-CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_ALL_ORIGINS = False
 CORS_ALLOW_HEADERS = default_headers + (
     "Access-Control-Allow-Origin",
     "Access-Control-Allow-Methods",
@@ -76,9 +94,26 @@ CORS_ALLOW_HEADERS = default_headers + (
     "user-agent",
     "x-csrftoken",
     "x-requested-with",
+    "x-gate-passcode",
 )
 
-CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="http://localhost:3000,http://127.0.0.1:3000").split(",")
+CSRF_TRUSTED_ORIGINS = [
+    o.strip()
+    for o in config(
+        "CSRF_TRUSTED_ORIGINS", default="http://localhost:3000,http://127.0.0.1:3000"
+    ).split(",")
+    if o.strip()
+]
+
+# HTTPS hardening (production only)
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = config("SECURE_SSL_REDIRECT", default=True, cast=bool)
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = config("SECURE_HSTS_SECONDS", default=60 * 60 * 24 * 30, cast=int)
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
 
 AUTH_USER_MODEL = "accounts.User"
 
@@ -145,7 +180,10 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "static"
-STATICFILES_STORAGE = "whitenoise.storage.CompressedStaticFilesStorage"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
 
 
 REST_FRAMEWORK = {
@@ -157,9 +195,8 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.SessionAuthentication",
     ),
     "DEFAULT_RENDERER_CLASSES": (
-        "rest_framework.renderers.JSONRenderer",
-        "rest_framework.renderers.BrowsableAPIRenderer",
-        "rest_framework.renderers.MultiPartRenderer",
+        ("rest_framework.renderers.JSONRenderer",)
+        + (("rest_framework.renderers.BrowsableAPIRenderer",) if DEBUG else ())
     ),
     "TEST_REQUEST_RENDERER_CLASSES": (
         "rest_framework.renderers.MultiPartRenderer",
@@ -168,13 +205,32 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 500,
     "DEFAULT_FILTER_BACKENDS": ["django_filters.rest_framework.DjangoFilterBackend"],
+    # Rate limits. Scoped rates apply to views that set throttle_scope.
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+        "rest_framework.throttling.ScopedRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": config("THROTTLE_ANON", default="120/min"),
+        "user": config("THROTTLE_USER", default="300/min"),
+        "login": config("THROTTLE_LOGIN", default="10/min"),
+        "password_reset": config("THROTTLE_PASSWORD_RESET", default="5/hour"),
+        "coupon_validate": config("THROTTLE_COUPON_VALIDATE", default="20/min"),
+        "booking": config("THROTTLE_BOOKING", default="20/min"),
+        "mpesa_pay": config("THROTTLE_MPESA_PAY", default="6/min"),
+        "otp": config("THROTTLE_OTP", default="5/hour"),
+    },
 }
+
+# Behind a proxy (Railway/Render/Heroku), DRF identifies clients by X-Forwarded-For.
+REST_FRAMEWORK["NUM_PROXIES"] = config("NUM_PROXIES", default=1, cast=int)
 
 # cloudinary settings
 cloudinary.config(
-    cloud_name=config("CLOUDINARY_NAME", default="dnbvhyj3x"),
-    api_key=config("CLOUDINARY_API_KEY", default="1234567890"),
-    api_secret=config("CLOUDINARY_API_SECRET", default="abcdefghijklmnopqrstuvwxyz"),
+    cloud_name=config("CLOUDINARY_NAME", default=""),
+    api_key=config("CLOUDINARY_API_KEY", default=""),
+    api_secret=config("CLOUDINARY_API_SECRET", default=""),
 )
 
 # Safaricom Mpesa Daraja API
@@ -182,14 +238,28 @@ MPESA_CONSUMER_KEY = config("MPESA_CONSUMER_KEY", default="")
 MPESA_CONSUMER_SECRET = config("MPESA_CONSUMER_SECRET", default="")
 MPESA_SHORTCODE = config("MPESA_SHORTCODE", default="")
 MPESA_PASSKEY = config("MPESA_PASSKEY", default="")
-MPESA_CALLBACK_URL = config("MPESA_CALLBACK_URL", default="https://api.sherehe.co.ke/api/mpesa/callback/")
 MPESA_API_URL = config("MPESA_API_URL", default="https://sandbox.safaricom.co.ke")
+# Long random secret that is part of the callback path. Safaricom calls
+# {BASE_URL}/api/v1/mpesa/callback/<MPESA_CALLBACK_SECRET>/ and any other path is rejected.
+MPESA_CALLBACK_SECRET = config("MPESA_CALLBACK_SECRET", default="")
+# Optional comma-separated list of IPs allowed to post callbacks (Safaricom's published list).
+# Empty = no IP check (the secret path and the STK Query check still apply).
+MPESA_ALLOWED_CALLBACK_IPS = [
+    ip.strip() for ip in config("MPESA_ALLOWED_CALLBACK_IPS", default="").split(",") if ip.strip()
+]
+# Confirm every successful callback with Daraja's STK Query API before issuing tickets.
+MPESA_VERIFY_WITH_QUERY = config("MPESA_VERIFY_WITH_QUERY", default=True, cast=bool)
 
 # Resend
 RESEND_API_KEY = config("RESEND_API_KEY", default="")
 
 # Bookings
-PAYMENT_TIMEOUT_MINUTES = config("PAYMENT_TIMEOUT_MINUTES", default="15")
+# How long a PENDING booking holds its seats while the buyer pays.
+PAYMENT_TIMEOUT_MINUTES = config("PAYMENT_TIMEOUT_MINUTES", default=15, cast=int)
+
+# Organizers must be approved by an admin (User.is_verified_organizer) before they can
+# publish events or request payouts.
+REQUIRE_ORGANIZER_APPROVAL = config("REQUIRE_ORGANIZER_APPROVAL", default=True, cast=bool)
 
 # Basic Settings
 BASE_URL = config("BASE_URL", default="http://localhost:8000")
@@ -197,6 +267,29 @@ SITE_URL = config("SITE_URL", default="http://localhost:3000")
 SUPPORT_EMAIL = config("SUPPORT_EMAIL", default="support@sherehe.co.ke")
 SUPPORT_PHONE = config("SUPPORT_PHONE", default="+254700000000")
 
-# LJK Marketing Agency Gateway Integration
+# LJK Marketing Agency developer API (ticket delivery by WhatsApp/SMS, payout OTPs)
 MARKETING_AGENCY_API_URL = config("MARKETING_AGENCY_API_URL", default="http://localhost:8001")
-MARKETING_AGENCY_API_KEY = config("MARKETING_AGENCY_API_KEY", default="")
+MARKETING_AGENCY_API_KEY = config("MARKETING_AGENCY_API_KEY", default="")  # ljk_live_... or ljk_test_...
+# Approved WhatsApp template used for ticket confirmations. Leave empty to skip WhatsApp
+# and send SMS only (free-text WhatsApp is rejected by Meta outside a 24h session).
+LJK_TICKET_TEMPLATE_NAME = config("LJK_TICKET_TEMPLATE_NAME", default="")
+LJK_TICKET_TEMPLATE_LANGUAGE = config("LJK_TICKET_TEMPLATE_LANGUAGE", default="en")
+# Optional approved SMS sender ID registered on the LJK business. Empty = LJK default.
+LJK_SMS_SENDER_ID = config("LJK_SMS_SENDER_ID", default="")
+LJK_TIMEOUT_SECONDS = config("LJK_TIMEOUT_SECONDS", default=10, cast=int)
+
+# Ticket deliveries that fail are retried by `python manage.py run_worker` up to this many times.
+NOTIFICATION_MAX_ATTEMPTS = config("NOTIFICATION_MAX_ATTEMPTS", default=5, cast=int)
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "simple": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"},
+    },
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "simple"}},
+    "root": {"handlers": ["console"], "level": config("LOG_LEVEL", default="INFO")},
+    "loggers": {
+        "django": {"handlers": ["console"], "level": "INFO", "propagate": False},
+    },
+}

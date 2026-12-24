@@ -1,6 +1,11 @@
 import logging
 from decimal import Decimal
 from datetime import timedelta
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import DecimalField, ExpressionWrapper, F, Sum
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -18,11 +23,12 @@ def calculate_event_settlement(event):
     Calculates gross sales, platform fee, disbursed payouts, and net withdrawable balance.
     """
     completed_bookings = Booking.objects.filter(
-        ticket_type__event=event, payment_status="COMPLETED"
+        ticket_type__event=event, payment_status="COMPLETED", requires_review=False
     )
 
-    total_tickets_sold = sum(b.quantity for b in completed_bookings)
-    gross_sales = sum((b.amount for b in completed_bookings), Decimal("0.00"))
+    totals = completed_bookings.aggregate(tickets=Sum("quantity"), gross=Sum("amount"))
+    total_tickets_sold = totals["tickets"] or 0
+    gross_sales = totals["gross"] or Decimal("0.00")
 
     platform_fee_percent = Decimal(str(event.platform_fee_percent or 3.50))
     platform_fee_amount = (gross_sales * platform_fee_percent) / Decimal("100.00")
@@ -30,34 +36,36 @@ def calculate_event_settlement(event):
 
     all_payouts = PayoutRequest.objects.filter(event=event).order_by("-created_at")
 
-    disbursed_amount = sum(
-        (p.amount_requested for p in all_payouts if p.status in ["APPROVED", "DISBURSED"]),
-        Decimal("0.00"),
-    )
-    pending_amount = sum(
-        (p.amount_requested for p in all_payouts if p.status == "PENDING"),
-        Decimal("0.00"),
-    )
+    disbursed_amount = all_payouts.filter(status__in=["APPROVED", "DISBURSED"]).aggregate(
+        t=Sum("amount_requested")
+    )["t"] or Decimal("0.00")
+    pending_amount = all_payouts.filter(status="PENDING").aggregate(
+        t=Sum("amount_requested")
+    )["t"] or Decimal("0.00")
 
     withdrawable_balance = max(
         Decimal("0.00"), net_event_revenue - disbursed_amount - pending_amount
     )
 
     # 14-day sales velocity timeline for charts
-    today = timezone.now().date()
+    today = timezone.localdate()
+    start = today - timedelta(days=13)
+    per_day = {
+        row["day"]: row
+        for row in completed_bookings.filter(created_at__date__gte=start)
+        .annotate(day=TruncDate("created_at"))
+        .values("day")
+        .annotate(revenue=Sum("amount"), tickets=Sum("quantity"))
+    }
     sales_velocity = []
     for i in range(13, -1, -1):
         day = today - timedelta(days=i)
-        day_bookings = [
-            b for b in completed_bookings if b.created_at.date() == day
-        ]
-        day_rev = sum((b.amount for b in day_bookings), Decimal("0.00"))
-        day_tickets = sum(b.quantity for b in day_bookings)
+        row = per_day.get(day) or {}
         sales_velocity.append(
             {
                 "date": day.strftime("%b %d"),
-                "revenue": float(day_rev),
-                "tickets": day_tickets,
+                "revenue": float(row.get("revenue") or 0),
+                "tickets": row.get("tickets") or 0,
             }
         )
 
@@ -112,6 +120,14 @@ class EventSettlementView(APIView):
             )
 
         data = calculate_event_settlement(event)
+        organizer = event.manager
+        data["payout_phone"] = (
+            organizer.payout_phone if organizer.payout_phone_verified_at else None
+        )
+        data["organizer_verified"] = bool(
+            organizer.is_verified_organizer
+            or not getattr(settings, "REQUIRE_ORGANIZER_APPROVAL", True)
+        )
         return Response(data, status=status.HTTP_200_OK)
 
 
@@ -132,17 +148,31 @@ class EventPayoutRequestView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        amount_raw = request.data.get("amount")
-        payout_phone = (request.data.get("phone_number") or "").strip()
+        organizer = event.manager
+        if (
+            getattr(settings, "REQUIRE_ORGANIZER_APPROVAL", True)
+            and not organizer.is_verified_organizer
+            and not request.user.is_superuser
+        ):
+            return Response(
+                {"error": "Your organizer account must be approved by Sherehe before you can request payouts."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        # Payouts only go to the organizer's payout number, confirmed by SMS code.
+        payout_phone = organizer.payout_phone
+        if not payout_phone or not organizer.payout_phone_verified_at:
+            return Response(
+                {
+                    "error": "Add and confirm your M-Pesa payout number first.",
+                    "code": "payout_phone_unverified",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
+        amount_raw = request.data.get("amount")
         if not amount_raw:
             return Response(
                 {"error": "Amount is required."}, status=status.HTTP_400_BAD_REQUEST
-            )
-        if not payout_phone:
-            return Response(
-                {"error": "M-Pesa phone number is required."},
-                status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
@@ -158,29 +188,31 @@ class EventPayoutRequestView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        settlement = calculate_event_settlement(event)
-        withdrawable = Decimal(str(settlement["withdrawable_balance"]))
+        with transaction.atomic():
+            # Lock the event so two payout requests can't both spend the same balance.
+            Event.objects.select_for_update().filter(pk=event.pk).first()
+            settlement = calculate_event_settlement(event)
+            withdrawable = Decimal(str(settlement["withdrawable_balance"]))
 
-        if requested_amount > withdrawable:
-            return Response(
-                {
-                    "error": f"Requested amount (KES {requested_amount:,.2f}) exceeds available withdrawable balance (KES {withdrawable:,.2f})."
-                },
-                status=status.HTTP_400_BAD_REQUEST,
+            if requested_amount > withdrawable:
+                return Response(
+                    {
+                        "error": f"Requested amount (KES {requested_amount:,.2f}) exceeds available withdrawable balance (KES {withdrawable:,.2f})."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            payout = PayoutRequest.objects.create(
+                event=event,
+                company=event.company,
+                requested_by=request.user,
+                amount_requested=requested_amount,
+                platform_fee_deducted=Decimal("0.00"),
+                net_payout_amount=requested_amount,
+                payout_phone=payout_phone,
+                status="PENDING",
+                notes=str(request.data.get("notes", ""))[:1000],
             )
-
-        # Create Payout Request
-        payout = PayoutRequest.objects.create(
-            event=event,
-            company=event.company,
-            requested_by=request.user,
-            amount_requested=requested_amount,
-            platform_fee_deducted=Decimal("0.00"),
-            net_payout_amount=requested_amount,
-            payout_phone=payout_phone,
-            status="PENDING",
-            notes=request.data.get("notes", ""),
-        )
 
         logger.info(
             f"[PAYOUT REQUEST] Organizer {request.user.email} requested KES {requested_amount} for event {event.name} ({event.event_code})"
@@ -221,22 +253,34 @@ class PlatformAdminStatsView(APIView):
         published_events = Event.objects.filter(is_published=True).count()
         closed_events = Event.objects.filter(is_closed=True).count()
 
-        completed_bookings = Booking.objects.filter(payment_status="COMPLETED")
-        total_tickets_sold = sum(b.quantity for b in completed_bookings)
-        total_gross_revenue = sum((b.amount for b in completed_bookings), Decimal("0.00"))
-
-        # Platform revenue (standard 3.5%)
-        platform_fee_earned = (total_gross_revenue * Decimal("3.50")) / Decimal("100.00")
-
-        all_payouts = PayoutRequest.objects.all().order_by("-created_at")
-        disbursed_payouts = sum(
-            (p.amount_requested for p in all_payouts if p.status in ["DISBURSED", "APPROVED"]),
-            Decimal("0.00"),
+        completed_bookings = Booking.objects.filter(
+            payment_status="COMPLETED", requires_review=False
         )
-        pending_payouts = sum(
-            (p.amount_requested for p in all_payouts if p.status == "PENDING"),
-            Decimal("0.00"),
+        totals = completed_bookings.aggregate(
+            tickets=Sum("quantity"),
+            gross=Sum("amount"),
+            # Each event's own fee rate, not a flat 3.5%.
+            fees=Sum(
+                ExpressionWrapper(
+                    F("amount") * F("ticket_type__event__platform_fee_percent") / 100,
+                    output_field=DecimalField(max_digits=14, decimal_places=4),
+                )
+            ),
         )
+        total_tickets_sold = totals["tickets"] or 0
+        total_gross_revenue = totals["gross"] or Decimal("0.00")
+        platform_fee_earned = totals["fees"] or Decimal("0.00")
+
+        all_payouts = PayoutRequest.objects.select_related(
+            "event", "company", "requested_by"
+        ).order_by("-created_at")
+        disbursed_payouts = all_payouts.filter(status__in=["DISBURSED", "APPROVED"]).aggregate(
+            t=Sum("amount_requested")
+        )["t"] or Decimal("0.00")
+        pending_payouts = all_payouts.filter(status="PENDING").aggregate(
+            t=Sum("amount_requested")
+        )["t"] or Decimal("0.00")
+        needs_review = Booking.objects.filter(requires_review=True).count()
 
         recent_payouts_data = [
             {
@@ -267,6 +311,7 @@ class PlatformAdminStatsView(APIView):
                 "disbursed_payouts": float(disbursed_payouts),
                 "pending_payouts": float(pending_payouts),
                 "pending_payouts_count": all_payouts.filter(status="PENDING").count(),
+                "bookings_needing_review": needs_review,
                 "recent_payouts": recent_payouts_data,
             },
             status=status.HTTP_200_OK,
@@ -302,6 +347,18 @@ class AdminPayoutActionView(APIView):
         if action not in ["APPROVE", "DISBURSE", "REJECT"]:
             return Response(
                 {"error": "Invalid action. Choose APPROVE, DISBURSE, or REJECT."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        new_status = {"APPROVE": "APPROVED", "DISBURSE": "DISBURSED", "REJECT": "REJECTED"}[action]
+        if not payout.can_transition_to(new_status):
+            return Response(
+                {"error": f"A {payout.status} payout can't be changed to {new_status}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if action == "DISBURSE" and not mpesa_code:
+            return Response(
+                {"error": "Enter the M-Pesa transaction code of the disbursement."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

@@ -13,6 +13,7 @@ class Booking(UniversalIdModel, TimeStampedModel, ReferenceModel):
         ("PENDING", "Pending"),
         ("CONFIRMED", "Confirmed"),
         ("CANCELLED", "Cancelled"),
+        ("EXPIRED", "Expired"),
     )
     PAYMENT_STATUS_CHOICES = (
         ("PENDING", "Pending"),
@@ -54,7 +55,23 @@ class Booking(UniversalIdModel, TimeStampedModel, ReferenceModel):
     payment_account = models.CharField(max_length=100, blank=True, null=True)
     currency = models.CharField(max_length=10, default="KES")
     payment_date = models.DateTimeField(blank=True, null=True)
-    mpesa_receipt_number = models.CharField(max_length=2550, blank=True, null=True)
+    # Unique, so one M-Pesa receipt can never confirm two bookings.
+    mpesa_receipt_number = models.CharField(
+        max_length=100, blank=True, null=True, unique=True
+    )
+    # Whole-shilling amount sent in the STK push; the callback must match it.
+    amount_charged = models.PositiveIntegerField(blank=True, null=True)
+    # Amount M-Pesa reported as paid.
+    amount_paid = models.DecimalField(
+        max_digits=10, decimal_places=2, blank=True, null=True
+    )
+    stk_requested_at = models.DateTimeField(blank=True, null=True)
+    # Set when a payment arrived but tickets could not be issued automatically
+    # (amount mismatch, sold out after the hold expired, ...). Shown in Django admin.
+    requires_review = models.BooleanField(default=False)
+    review_reason = models.CharField(max_length=255, blank=True, null=True)
+    # Buyer ticked "send me news about events" (Kenya Data Protection Act consent).
+    marketing_opt_in = models.BooleanField(default=False)
     mpesa_phone_number = models.CharField(max_length=255, blank=True, null=True)
     # Redirect URL
     redirect_url = models.CharField(max_length=255, blank=True, null=True)
@@ -64,21 +81,24 @@ class Booking(UniversalIdModel, TimeStampedModel, ReferenceModel):
         verbose_name_plural = "Bookings"
         ordering = ["-created_at"]
 
-    def save(self, *args, **kwargs):
+    def calculate_amount(self):
+        """Total for this booking at today's ticket price and coupon. Never below zero."""
         if self.coupon:
-            if self.coupon.discount_type == "FIXED":
-                self.amount = (
-                    self.ticket_type.price * self.quantity
-                ) - self.coupon.discount_value
-            elif self.coupon.discount_type == "PERCENTAGE":
-                self.amount = (self.ticket_type.price * self.quantity) - (
-                    (self.ticket_type.price * self.quantity)
-                    * self.coupon.discount_value
-                    / 100
-                )
+            unit_price = self.coupon.apply_discount(self.ticket_type)
         else:
-            self.amount = self.ticket_type.price * self.quantity
+            unit_price = self.ticket_type.price
+        return max(0, unit_price * self.quantity)
 
-        self.description = f"Booking for {self.quantity} tickets of {self.ticket_type.name} by {self.name} ({self.phone})"
-        self.event = self.ticket_type.event.name
+    @property
+    def is_hold_expired(self):
+        from bookings.inventory import hold_cutoff
+
+        return self.status == "PENDING" and self.created_at < hold_cutoff()
+
+    def save(self, *args, **kwargs):
+        # The price is fixed when the booking is created. Later saves (payment callbacks,
+        # admin edits) never re-price a booking, even if the organizer changes the price.
+        if self._state.adding:
+            self.amount = self.calculate_amount()
+            self.event = self.ticket_type.event.name
         super().save(*args, **kwargs)

@@ -1,9 +1,11 @@
+import hashlib
+import hmac
+from io import BytesIO
+
 import qrcode
-import cloudinary
 from django.db import models
 from cloudinary.models import CloudinaryField
 from django.conf import settings
-from io import BytesIO
 
 from accounts.abstracts import UniversalIdModel, TimeStampedModel, ReferenceModel
 from bookings.models import Booking
@@ -25,6 +27,8 @@ class Ticket(UniversalIdModel, TimeStampedModel, ReferenceModel):
     ticket_code = models.CharField(
         max_length=100, unique=True, default=generate_ticket_code, editable=False
     )
+    # Legacy: QR images used to be uploaded to Cloudinary (and were all broken, see
+    # qr_payload). QR codes are now generated on request at qr_code_url.
     qr_code = CloudinaryField("tickets_qr_code", blank=True, null=True)
     is_used = models.BooleanField(default=False)
     used_at = models.DateTimeField(null=True, blank=True)
@@ -47,34 +51,51 @@ class Ticket(UniversalIdModel, TimeStampedModel, ReferenceModel):
             f"Ticket {self.ticket_code} for {self.booking.name} type {self.ticket_type}"
         )
 
-    def save(self, *args, **kwargs):
+    # ---- QR codes -------------------------------------------------------------
+    # The QR code holds "SHT1.<ticket_code>.<signature>". The signature is an HMAC of
+    # the ticket code with SECRET_KEY, so a QR code can't be forged from a ticket code
+    # or reference someone has seen. Gate staff can still type the ticket code by hand.
 
-        if not self.qr_code:
-            qr = qrcode.QRCode(
-                version=1,
-                box_size=10,
-                border=4,
-            )
-            frontend_url = f"{settings.SITE_URL}/tickets/{self.reference}/"
-            qr.add_data(frontend_url)
-            qr.make(fit=True)
-            img = qr.make_image(fill_color="black", back_color="white")
+    QR_PREFIX = "SHT1"
 
-            # save QR Code to Cloudinary
-            buffer = BytesIO()
-            img.save(buffer, "PNG")
-            buffer.seek(0)
+    @staticmethod
+    def sign_code(ticket_code):
+        key = (settings.SECRET_KEY + ":sherehe-ticket-qr").encode()
+        return hmac.new(key, ticket_code.encode(), hashlib.sha256).hexdigest()[:16].upper()
 
-            upload_result = cloudinary.uploader.upload(
-                buffer,
-                folder="tickets_qr_codes",
-                public_id=f"{self.reference}_qr_code",
-                resource_type="image",
-                format="png",
-            )
-            self.qr_code = upload_result["secure_url"]
+    @property
+    def qr_payload(self):
+        return f"{self.QR_PREFIX}.{self.ticket_code}.{self.sign_code(self.ticket_code)}"
 
-        super().save(*args, **kwargs)
+    @classmethod
+    def parse_qr_payload(cls, raw):
+        """
+        Return (ticket_code, signed) for a scanned value. Signed QR payloads are verified;
+        a bad signature returns (None, True). Plain values are returned as-is (manual entry).
+        """
+        value = str(raw or "").strip()
+        if value.upper().startswith(cls.QR_PREFIX + "."):
+            parts = value.split(".")
+            if len(parts) != 3:
+                return None, True
+            code, sig = parts[1].upper(), parts[2].upper()
+            if not hmac.compare_digest(cls.sign_code(code), sig):
+                return None, True
+            return code, True
+        return value, False
+
+    @property
+    def qr_code_url(self):
+        return f"{settings.BASE_URL.rstrip('/')}/api/v1/tickets/{self.reference}/qr.png"
+
+    def render_qr_png(self):
+        qr = qrcode.QRCode(version=None, box_size=10, border=4)
+        qr.add_data(self.qr_payload)
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="black", back_color="white")
+        buffer = BytesIO()
+        img.save(buffer, "PNG")
+        return buffer.getvalue()
 
 
 class TicketScanLog(UniversalIdModel, TimeStampedModel):

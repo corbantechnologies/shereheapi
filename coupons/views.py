@@ -6,16 +6,21 @@ from django.utils import timezone
 
 from coupons.models import Coupon
 from coupons.serializers import CouponSerializer
-from company.permissions import IsEventManagerOwnerOrReadOnly
+from company.permissions import IsEventManagerOwner
 from tickettypes.models import TicketType
 
 
 class CouponListCreateView(generics.ListCreateAPIView):
+    """Organizers list and create coupons for their own events. Codes are never public."""
+
     serializer_class = CouponSerializer
-    permission_classes = [IsEventManagerOwnerOrReadOnly]
+    permission_classes = [IsEventManagerOwner]
 
     def get_queryset(self):
-        queryset = Coupon.objects.all()
+        queryset = Coupon.objects.select_related("event", "event__company")
+        user = self.request.user
+        if not user.is_superuser:
+            queryset = queryset.filter(event__manager=user)
         event_code = self.request.query_params.get("event_code")
         if event_code:
             queryset = queryset.filter(event__event_code=event_code)
@@ -26,9 +31,14 @@ class CouponListCreateView(generics.ListCreateAPIView):
 
 
 class CouponRetrieveUpdateDestroyView(generics.RetrieveUpdateDestroyAPIView):
-    queryset = Coupon.objects.all()
+    queryset = Coupon.objects.select_related("event")
     serializer_class = CouponSerializer
-    permission_classes = [IsEventManagerOwnerOrReadOnly]
+    permission_classes = [IsEventManagerOwner]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = self.request.user
+        return qs if user.is_superuser else qs.filter(event__manager=user)
     lookup_field = "reference"
 
     def destroy(self, request, *args, **kwargs):
@@ -39,6 +49,7 @@ class CouponRetrieveUpdateDestroyView(generics.RetrieveUpdateDestroyAPIView):
 
 class CouponValidateView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = "coupon_validate"
 
     def post(self, request):
         code = request.data.get("code")
@@ -52,7 +63,7 @@ class CouponValidateView(APIView):
             )
 
         try:
-            coupon = Coupon.objects.get(code=code)
+            coupon = Coupon.objects.get(code=code, event__event_code=event_code)
         except Coupon.DoesNotExist:
             return Response(
                 {"error": "Invalid coupon code"}, status=status.HTTP_404_NOT_FOUND
@@ -69,7 +80,7 @@ class CouponValidateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if coupon.valid_to < timezone.now().date():
+        if coupon.valid_to and coupon.valid_to < timezone.now().date():
             return Response(
                 {"error": "Coupon has expired"}, status=status.HTTP_400_BAD_REQUEST
             )

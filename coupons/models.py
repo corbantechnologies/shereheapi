@@ -74,8 +74,19 @@ class Coupon(TimeStampedModel, ReferenceModel, UniversalIdModel):
         return f"{self.code} - {self.discount_type} {self.discount_value} {self.event.name}"
 
     def apply_discount(self, ticket_type):
+        """
+        Price of ONE ticket after this coupon. FIXED takes the amount off each ticket;
+        PERCENTAGE takes the percentage off each ticket. Never below zero.
+        """
+        from decimal import Decimal, ROUND_HALF_UP
+
+        price = Decimal(ticket_type.price)
+        value = Decimal(self.discount_value)
         if self.discount_type == "FIXED":
-            return ticket_type.price - self.discount_value
+            discounted = price - value
         elif self.discount_type == "PERCENTAGE":
-            return ticket_type.price - (ticket_type.price * self.discount_value / 100)
-        return ticket_type.price
+            discounted = price - (price * value / Decimal("100"))
+        else:
+            discounted = price
+        discounted = max(Decimal("0.00"), discounted)
+        return discounted.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)

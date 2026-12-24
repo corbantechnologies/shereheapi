@@ -49,10 +49,22 @@ class TicketType(UniversalIdModel, TimeStampedModel, ReferenceModel):
 
     @property
     def tickets_sold(self):
-        return sum(
-            booking.quantity
-            for booking in self.bookings.filter(payment_status__in=["COMPLETED"])
+        """Seats paid for. `quantity_available` is the fixed capacity and is never reduced."""
+        from django.db.models import Sum
+
+        return (
+            self.bookings.filter(payment_status="COMPLETED").aggregate(
+                total=Sum("quantity")
+            )["total"]
+            or 0
         )
+
+    @property
+    def seats_taken(self):
+        """Seats paid for plus seats held by unexpired PENDING bookings."""
+        from bookings.inventory import seats_taken_for_ticket_type
+
+        return seats_taken_for_ticket_type(self)
 
     @property
     def is_currently_on_sale(self):
@@ -74,7 +86,7 @@ class TicketType(UniversalIdModel, TimeStampedModel, ReferenceModel):
             return "PAUSED"
 
         if self.is_limited and self.quantity_available is not None:
-            if self.tickets_sold >= self.quantity_available:
+            if self.seats_taken >= self.quantity_available:
                 return "SOLD_OUT"
 
         from django.utils import timezone

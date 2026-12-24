@@ -6,6 +6,11 @@ from leads.models import Lead
 from tickets.serializers import TicketSerializer
 from coupons.models import Coupon
 from django.utils import timezone
+from django.db import transaction
+from django.conf import settings as dj_settings
+
+from bookings.inventory import lock_inventory, seats_left
+from notifications.phone import normalize_phone_e164
 
 
 class BookingSerializer(serializers.ModelSerializer):
@@ -47,6 +52,25 @@ class BookingSerializer(serializers.ModelSerializer):
             "tickets",
             "ticket_type_info",
             "coupon",
+            "marketing_opt_in",
+            "requires_review",
+        ]
+        # Everything about money and status is set by the server, never by the buyer.
+        read_only_fields = [
+            "amount",
+            "status",
+            "booking_code",
+            "event",
+            "payment_status",
+            "payment_status_description",
+            "payment_method",
+            "confirmation_code",
+            "payment_account",
+            "currency",
+            "payment_date",
+            "mpesa_receipt_number",
+            "mpesa_phone_number",
+            "requires_review",
         ]
 
     def to_representation(self, instance):
@@ -63,6 +87,7 @@ class BookingSerializer(serializers.ModelSerializer):
                 is_manager = True
 
         if not is_manager:
+            representation.pop("requires_review", None)
             sensitive_fields = [
                 "payment_account",
                 "mpesa_receipt_number",
@@ -107,28 +132,17 @@ class BookingSerializer(serializers.ModelSerializer):
                 {"ticket_type": "This ticket type is sold out."}
             )
 
-        total_type_tickets_sold = ticket_type.tickets_sold
-        total_event_tickets_sold = sum(
-            t.tickets_sold for t in ticket_type.event.ticket_types.all()
-        )
+        event = ticket_type.event
+        if not event.is_published or event.is_closed:
+            raise serializers.ValidationError(
+                {"ticket_type": "This event is not open for bookings."}
+            )
 
-        if ticket_type.is_limited and ticket_type.quantity_available is not None:
-            if quantity + total_type_tickets_sold > ticket_type.quantity_available:
-                available = ticket_type.quantity_available - total_type_tickets_sold
-                raise serializers.ValidationError(
-                    {
-                        "ticket_type": f"Only {max(0, available)} tickets remaining for this ticket type."
-                    }
-                )
-
-        if ticket_type.event.capacity is not None:
-            if quantity + total_event_tickets_sold > ticket_type.event.capacity:
-                available = ticket_type.event.capacity - total_event_tickets_sold
-                raise serializers.ValidationError(
-                    {
-                        "ticket_type": f"Event capacity reached. Only {max(0, available)} total tickets remaining for this event."
-                    }
-                )
+        if quantity > 50:
+            raise serializers.ValidationError(
+                {"quantity": "You can book at most 50 tickets at a time."}
+            )
+        # Seat availability is checked again under a row lock in create().
 
         # Coupon Validation
         coupon = attrs.get("coupon")
@@ -142,7 +156,7 @@ class BookingSerializer(serializers.ModelSerializer):
                     {"coupon": "Coupon is not yet active"}
                 )
 
-            if coupon.valid_to < timezone.now().date():
+            if coupon.valid_to and coupon.valid_to < timezone.now().date():
                 raise serializers.ValidationError({"coupon": "Coupon has expired"})
 
             if coupon.usage_limit > 0 and coupon.usage_count >= coupon.usage_limit:
@@ -169,16 +183,40 @@ class BookingSerializer(serializers.ModelSerializer):
 
         return attrs
 
+    def validate_phone(self, value):
+        normalized = normalize_phone_e164(value)
+        if not (len(normalized) == 12 and normalized.startswith(("2547", "2541"))):
+            raise serializers.ValidationError(
+                "Enter a Kenyan mobile number, e.g. 0712345678 or 254712345678."
+            )
+        return normalized
+
     def create(self, validated_data):
-        # Coupon is now a field on the Booking model, so we keep it in validated_data
+        ticket_type = validated_data["ticket_type"]
+        quantity = validated_data.get("quantity", 1)
 
-        booking = Booking.objects.create(**validated_data)
-        booking.save()
+        with transaction.atomic():
+            # Lock the ticket type and event so concurrent buyers can't take the same seat.
+            locked = lock_inventory(ticket_type)
+            validated_data["ticket_type"] = locked
+            left = seats_left(locked)
+            if left is not None and quantity > left:
+                raise serializers.ValidationError(
+                    {
+                        "ticket_type": f"Only {left} ticket(s) remaining. "
+                        "Seats held by other buyers are released after "
+                        f"{getattr(dj_settings, 'PAYMENT_TIMEOUT_MINUTES', 15)} minutes if unpaid."
+                    }
+                )
+            # The PENDING booking holds its seats for PAYMENT_TIMEOUT_MINUTES.
+            booking = Booking.objects.create(**validated_data)
 
-        Lead.objects.create(
-            name=booking.name,
-            email=booking.email,
-            phone=booking.phone,
-            message=f"Booking for {booking.quantity} tickets of {booking.ticket_type.name} by {booking.name} ({booking.phone}) for the event {booking.ticket_type.event.name}",
-        )
+        # Marketing leads only with the buyer's consent (Kenya Data Protection Act 2019).
+        if booking.marketing_opt_in:
+            Lead.objects.create(
+                name=booking.name,
+                email=booking.email,
+                phone=booking.phone,
+                message=f"Opted in while booking {booking.quantity} x {booking.ticket_type.name} for {booking.ticket_type.event.name}",
+            )
         return booking

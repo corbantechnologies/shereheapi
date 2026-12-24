@@ -67,12 +67,28 @@ class User(
     # Password Reset
     password_reset_code = models.CharField(max_length=6, blank=True, null=True)
     password_reset_code_created_at = models.DateTimeField(blank=True, null=True)
+    password_reset_attempts = models.PositiveSmallIntegerField(default=0)
 
     # Roles
     is_event_manager = models.BooleanField(default=False)
     is_staff = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     is_superuser = models.BooleanField(default=False)
+
+    # Organizer approval (KYC). Set by a platform admin after checking ID, KRA PIN
+    # and payout details. Required to publish events and request payouts.
+    is_verified_organizer = models.BooleanField(
+        default=False,
+        help_text="Approved by an admin to publish events and receive payouts.",
+    )
+
+    # Payout phone, confirmed by an SMS code before it can receive payouts
+    payout_phone = models.CharField(max_length=20, blank=True, null=True)
+    payout_phone_verified_at = models.DateTimeField(blank=True, null=True)
+    payout_phone_pending = models.CharField(max_length=20, blank=True, null=True)
+    payout_otp_hash = models.CharField(max_length=128, blank=True, null=True)
+    payout_otp_created_at = models.DateTimeField(blank=True, null=True)
+    payout_otp_attempts = models.PositiveSmallIntegerField(default=0)
 
     # Business
     is_premium = models.BooleanField(

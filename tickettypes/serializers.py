@@ -51,6 +51,20 @@ class TicketTypeSerializer(serializers.ModelSerializer):
 
         return representation
     def validate(self, attrs):
+        # Organizers can only add ticket types to their own events.
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        target_event = attrs.get("event") or (self.instance.event if self.instance else None)
+        if target_event is not None and user is not None and user.is_authenticated:
+            if not (user.is_superuser or target_event.manager_id == user.pk):
+                raise serializers.ValidationError(
+                    {"event": "You can only manage ticket types for your own events."}
+                )
+        if self.instance is not None and "event" in attrs and attrs["event"] != self.instance.event:
+            raise serializers.ValidationError(
+                {"event": "A ticket type can't be moved to another event."}
+            )
+
         # Ensure price is non-negative
         if attrs.get("price", 0) < 0:
             raise serializers.ValidationError("Price cannot be negative.")
