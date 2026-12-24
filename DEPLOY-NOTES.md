@@ -1,6 +1,6 @@
 # Sherehe P0/P1 fixes: deploy notes (13 Nov 2026)
 
-These changes are written into the local repos at `C:\Users\ADMIN\Documents\Projects\Events` as **uncommitted changes**. Nothing was committed, pushed or opened as a PR.
+These changes were merged on 24 Dec 2026 (shereheapi #21, shereheticketskenya #24).
 
 - API: `shereheapi`. 62 files, 38 automated tests (`python manage.py test`), all passing.
 - Frontend: `shereheticketskenya`. 8 files. `tsc` and `next build` pass.
@@ -26,18 +26,21 @@ See `shereheapi/.env.example` for the full list. These ones matter:
 | `LJK_TICKET_TEMPLATE_NAME`, `LJK_TICKET_TEMPLATE_LANGUAGE` | The approved WhatsApp template for tickets (see section 3). If empty, tickets go by SMS (and email) only. |
 | `LJK_SMS_SENDER_ID` | Optional approved sender ID on the LJK business. |
 
-## 2. Processes
+## 2. Processes (Railway)
 
-The `Procfile` now has three entries:
+Railway ignores the `release:` line in the `Procfile`. Migrations run from `railway.json` instead (`preDeployCommand`), before each new version goes live.
 
-- `release: python manage.py migrate`, which runs once per deploy (it no longer runs on every web start).
-- `web: gunicorn ...`
-- `worker: python manage.py run_worker --loop --interval 30`. **Run this.** It:
+Sherehe needs two Railway services, both deployed from this repo and sharing the same variables:
+
+- **web**: no start command needed. Railway uses the `web:` line in the `Procfile` (gunicorn).
+- **worker**: a second service from the same repo. In Settings > Deploy > Custom Start Command, enter `python manage.py run_worker --loop --interval 30`. Give it the same variables as web (use shared variables or reference them). **Run this.** It:
   - retries ticket deliveries that failed;
   - confirms M-Pesa payments that never got a callback (STK Query);
   - marks unpaid bookings EXPIRED.
 
   Without the worker, the first delivery attempt still happens straight after payment, but nothing is retried and missed payments are not reconciled.
+
+After the first deploy, create an admin account from the Railway shell (`railway ssh` on the web service): `python manage.py createsuperuser`.
 
 ## 3. WhatsApp template on LJK
 
