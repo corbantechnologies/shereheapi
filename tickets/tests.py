@@ -126,6 +126,41 @@ class DeliveryTests(TestCase):
         self.assertEqual(len(kwargs["json"]["template_variables"]), 6)
         self.assertFalse(kwargs["json"]["respect_opt_out"])
 
+    @mock.patch("bookings.utils.send_booking_confirmation_email", return_value={"id": "e"})
+    @mock.patch("notifications.ljk.requests.post")
+    def test_whatsapp_asks_ljk_for_sms_fallback(self, post, _email):
+        from notifications.service import process_delivery, queue_ticket_delivery
+
+        post.return_value = self._resp(201, {"success": True, "message_id": "LJK1"})
+        with mock.patch("notifications.service.transaction.on_commit", lambda fn: None):
+            d = queue_ticket_delivery(self.booking)
+        process_delivery(d.pk)
+        body = post.call_args.kwargs["json"]
+        self.assertTrue(body["sms_fallback"])
+        self.assertIn("/tickets", body["fallback_text"])
+        self.assertLessEqual(len(body["fallback_text"]), 200)
+
+    @mock.patch("bookings.utils.send_booking_confirmation_email", return_value={"id": "e"})
+    @mock.patch("notifications.ljk.requests.post")
+    def test_no_second_sms_when_ljk_already_fell_back(self, post, _email):
+        from notifications.service import process_delivery, queue_ticket_delivery
+
+        post.return_value = self._resp(
+            502,
+            {
+                "success": False,
+                "error": "131026 not on WhatsApp",
+                "sms_fallback": {"message_id": "SMS1", "status": "SENT"},
+            },
+        )
+        with mock.patch("notifications.service.transaction.on_commit", lambda fn: None):
+            d = queue_ticket_delivery(self.booking)
+        d = process_delivery(d.pk)
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(d.whatsapp_status, "FAILED")
+        self.assertEqual(d.sms_status, "SENT")
+        self.assertEqual(d.status, "SENT")
+
     @mock.patch("bookings.utils.send_booking_confirmation_email", return_value=None)
     @mock.patch("notifications.ljk.requests.post")
     def test_falls_back_to_sms_then_retries(self, post, _email):
