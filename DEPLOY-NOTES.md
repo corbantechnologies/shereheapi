@@ -48,10 +48,13 @@ Create and get approval for a **Utility** template in the Sherehe business on LJ
 
 ```
 Hi {{1}}, your {{2}} ticket(s) for {{3}} on {{4}} at {{5}} are confirmed.
-View and show your QR pass at the gate: {{6}}
+Your QR pass: {{6}}
+Show it at the gate. Enjoy the event!
 ```
 
-Sherehe sends: name, "2 x Regular", event name, date, venue, ticket link. If the variable count doesn't match, LJK rejects the WhatsApp message and Sherehe falls back to SMS.
+Sherehe sends: name, "2 x Regular", event name, date, venue, ticket link. Meta refuses a body that starts or ends with a variable, so keep text after `{{6}}`. Add the footer "Sherehe Tickets" if you like.
+
+If the WhatsApp message fails (wrong variable count, the number isn't on WhatsApp, Meta rejects it later), LJK sends the ticket link by SMS instead, so the buyer gets exactly one message on their phone. This needs LJK with the `sms_fallback` reply field (marketingagencyapi, Dec 2026).
 
 ## 4. What the migrations do to existing data
 

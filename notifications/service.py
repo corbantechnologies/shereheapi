@@ -88,6 +88,8 @@ def _attempt(delivery):
     venue = event.venue or "See ticket"
 
     phone_sent = delivery.whatsapp_status == "SENT" or delivery.sms_status == "SENT"
+    # Kept short: one SMS is 160 characters, and the link alone takes about 70.
+    sms = f"{booking.name}, your {booking.quantity} x {tier} ticket(s) for {event.name}, {date_str}: {url}"
     retryable = False
 
     # 1. WhatsApp through an approved template. Meta rejects business-initiated
@@ -112,22 +114,25 @@ def _attempt(delivery):
                     venue,
                     url,
                 ],
+                # LJK sends this by SMS if the WhatsApp message fails, now or later.
+                fallback_text=sms,
             )
             delivery.whatsapp_status = "SENT" if res.ok else "FAILED"
             if res.ok:
                 phone_sent = True
             else:
                 errors.append(f"WhatsApp: {res.error}")
-                retryable = retryable or res.retryable
+                if res.sms_fallback_status and res.sms_fallback_status != "FAILED":
+                    # LJK already sent the SMS; don't send a second one.
+                    delivery.sms_status = "SENT"
+                    phone_sent = True
+                else:
+                    retryable = retryable or res.retryable
         else:
             delivery.whatsapp_status = "SKIPPED"
 
     # 2. SMS fallback
     if phone and not phone_sent:
-        sms = (
-            f"Habari {booking.name}! Your {booking.quantity} x {tier} ticket(s) for "
-            f"{event.name} on {date_str} are confirmed. Your pass: {url} - Sherehe Tickets"
-        )
         res = ljk.send_message(
             channel="SMS",
             recipient=phone,
