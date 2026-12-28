@@ -73,9 +73,9 @@ class Event(UniversalIdModel, TimeStampedModel, ReferenceModel):
     platform_fee_percent = models.DecimalField(
         max_digits=5,
         decimal_places=2,
-        default=3.50,
+        default=10.00,
         validators=[MinValueValidator(0), MaxValueValidator(100)],
-        help_text="Platform commission fee percentage (default 3.5%). Set by Sherehe admins only.",
+        help_text="Platform commission percentage: 10%, or 5% if the organizer is premium when the event is created. Set by Sherehe admins only.",
     )
 
     class Meta:

@@ -4,6 +4,7 @@ from django.utils import timezone
 
 from events.models import Event
 from events.utils import send_event_created_email
+from events.fees import fee_percent_for
 from company.models import Company
 from tickettypes.models import TicketType
 from tickettypes.serializers import TicketTypeSerializer
@@ -175,6 +176,8 @@ class EventSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         ticket_types_data = validated_data.pop("ticket_types", None)
+        manager = validated_data.get("manager")
+        validated_data["platform_fee_percent"] = fee_percent_for(manager)
         with transaction.atomic():
             event = Event.objects.create(**validated_data)
 

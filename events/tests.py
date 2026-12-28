@@ -58,6 +58,18 @@ class OwnershipTests(TestCase):
         )
         self.assertEqual(r.status_code, 400)
 
+    def test_new_events_get_the_commission_from_the_terms(self, _s):
+        c = client_for(self.org)
+        body = {"company": self.company.company_code, "start_date": "2099-01-01", "venue": "X"}
+        r = c.post("/api/v1/events/", {**body, "name": "Standard"}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(Decimal(str(r.json()["platform_fee_percent"])), Decimal("10.00"))
+        self.org.is_premium = True
+        self.org.save(update_fields=["is_premium"])
+        r = c.post("/api/v1/events/", {**body, "name": "Premium"}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(Decimal(str(r.json()["platform_fee_percent"])), Decimal("5.00"))
+
     def test_platform_fee_and_gate_pin_are_read_only(self, _s):
         c = client_for(self.org)
         old_pin = self.event.gate_passcode
@@ -68,7 +80,7 @@ class OwnershipTests(TestCase):
         )
         self.assertEqual(r.status_code, 200, r.content)
         self.event.refresh_from_db()
-        self.assertEqual(self.event.platform_fee_percent, Decimal("3.50"))
+        self.assertEqual(self.event.platform_fee_percent, Decimal("10.00"))
         self.assertEqual(self.event.gate_passcode, old_pin)
         self.assertEqual(len(old_pin), 11)  # SH- + 8 characters
 
@@ -133,9 +145,9 @@ class PayoutTests(TestCase):
         self.org.payout_phone = "254700000009"
         self.org.payout_phone_verified_at = timezone.now()
         self.org.save()
-        # 10 x 1000 = 10,000 gross, 3.5% fee -> 9,650 withdrawable
-        self.assertEqual(c.post(url, {"amount": "9651"}, format="json").status_code, 400)
-        r = c.post(url, {"amount": "9650", "phone_number": "254711111111"}, format="json")
+        # 10 x 1000 = 10,000 gross, 10% fee -> 9,000 withdrawable
+        self.assertEqual(c.post(url, {"amount": "9001"}, format="json").status_code, 400)
+        r = c.post(url, {"amount": "9000", "phone_number": "254711111111"}, format="json")
         self.assertEqual(r.status_code, 201, r.content)
         payout = PayoutRequest.objects.get()
         self.assertEqual(payout.payout_phone, "254700000009")  # never the number in the request
