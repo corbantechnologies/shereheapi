@@ -10,7 +10,8 @@ class Command(BaseCommand):
     help = (
         "Background worker: sends and retries ticket deliveries (WhatsApp via LJK, "
         "email via Resend), confirms M-Pesa payments that missed their callback (STK Query), "
-        "and expires unpaid seat holds. Run once from cron, or with --loop as a worker process."
+        "expires unpaid seat holds, tells waitlists when tickets come back, sends day-before "
+        "reminders and creates the automatic Friday / KES 100,000 payout requests. Run once from cron, or with --loop as a worker process."
     )
 
     def add_arguments(self, parser):
@@ -26,12 +27,17 @@ class Command(BaseCommand):
 
     def run_once(self):
         from bookings.reconcile import expire_unpaid_bookings, reconcile_pending_payments
+        from events.payout_runs import create_automatic_payouts
+        from notifications.extra import notify_waitlists, send_day_before_reminders
         from notifications.service import process_due_deliveries
 
         for name, job in (
             ("reconcile", reconcile_pending_payments),
             ("deliveries", process_due_deliveries),
             ("expire", expire_unpaid_bookings),
+            ("waitlist", notify_waitlists),
+            ("reminders", send_day_before_reminders),
+            ("payouts", create_automatic_payouts),
         ):
             try:
                 result = job()

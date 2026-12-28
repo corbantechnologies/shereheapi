@@ -47,3 +47,30 @@ class PayoutRequestAdmin(admin.ModelAdmin):
 admin.site.register(Event, EventAdmin)
 admin.site.register(PayoutRequest, PayoutRequestAdmin)
 
+
+
+from events.models import EventReminder, GateStaff, PromoLink, WaitlistEntry  # noqa: E402
+
+
+@admin.register(PromoLink)
+class PromoLinkAdmin(admin.ModelAdmin):
+    list_display = ("name", "code", "event", "clicks", "is_active", "created_at")
+    search_fields = ("name", "code", "event__name")
+
+
+@admin.register(WaitlistEntry)
+class WaitlistEntryAdmin(admin.ModelAdmin):
+    list_display = ("name", "phone", "event", "ticket_type", "notified_at", "notify_status")
+    search_fields = ("name", "phone", "event__name")
+
+
+@admin.register(GateStaff)
+class GateStaffAdmin(admin.ModelAdmin):
+    list_display = ("name", "event", "is_active", "created_at")
+    search_fields = ("name", "event__name")
+    exclude = ("pin",)
+
+
+@admin.register(EventReminder)
+class EventReminderAdmin(admin.ModelAdmin):
+    list_display = ("booking", "whatsapp_status", "email_status", "created_at")

@@ -279,6 +279,18 @@ LJK_TICKET_TEMPLATE_LANGUAGE = config("LJK_TICKET_TEMPLATE_LANGUAGE", default="e
 LJK_OTP_TEMPLATE_NAME = config("LJK_OTP_TEMPLATE_NAME", default="")
 LJK_OTP_TEMPLATE_LANGUAGE = config("LJK_OTP_TEMPLATE_LANGUAGE", default="en")
 LJK_TIMEOUT_SECONDS = config("LJK_TIMEOUT_SECONDS", default=10, cast=int)
+# Optional Utility templates. Empty = that message goes by email only.
+# Reminder body: {{1}} name, {{2}} event, {{3}} date and time, {{4}} venue, {{5}} ticket link
+LJK_REMINDER_TEMPLATE_NAME = config("LJK_REMINDER_TEMPLATE_NAME", default="")
+# Waitlist body: {{1}} name, {{2}} event, {{3}} link to buy
+LJK_WAITLIST_TEMPLATE_NAME = config("LJK_WAITLIST_TEMPLATE_NAME", default="")
+LJK_EXTRA_TEMPLATE_LANGUAGE = config("LJK_EXTRA_TEMPLATE_LANGUAGE", default="en")
+
+# Payouts: organizers can request one any time, and the worker also creates one
+# automatically every Friday (after noon, Nairobi time) and whenever an event's
+# balance reaches AUTO_PAYOUT_THRESHOLD. Automatic ones still go to Sherehe for approval.
+AUTO_PAYOUTS_ENABLED = config("AUTO_PAYOUTS_ENABLED", default=True, cast=bool)
+AUTO_PAYOUT_THRESHOLD = config("AUTO_PAYOUT_THRESHOLD", default=100000, cast=int)
 
 # Ticket deliveries that fail are retried by `python manage.py run_worker` up to this many times.
 NOTIFICATION_MAX_ATTEMPTS = config("NOTIFICATION_MAX_ATTEMPTS", default=5, cast=int)

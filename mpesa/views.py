@@ -47,6 +47,12 @@ class MpesaPaymentCreateView(APIView):
             return Response({"error": "Booking not found"}, status=status.HTTP_404_NOT_FOUND)
 
         if booking.payment_status == "COMPLETED":
+            if booking.amount == 0:
+                # Free tickets are confirmed when booked; answer the old pay call the same way.
+                return Response(
+                    {"free": True, "customer_message": "Your free tickets are confirmed."},
+                    status=status.HTTP_200_OK,
+                )
             return Response({"error": "Booking already paid"}, status=status.HTTP_400_BAD_REQUEST)
 
         # A FAILED payment can be retried while the booking still holds its seats.

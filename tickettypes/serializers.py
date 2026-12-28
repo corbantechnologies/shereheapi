@@ -23,6 +23,7 @@ class TicketTypeSerializer(serializers.ModelSerializer):
             "sales_start",
             "sales_end",
             "is_active",
+            "group_size",
             "status",
             "ticket_type_code",
             "created_at",

@@ -25,8 +25,10 @@ def amount_to_charge(booking) -> int:
 def _issue_tickets(booking):
     from tickets.models import Ticket
 
+    # Group tickets ("Table of 10") admit several people, each with their own QR code.
+    people = booking.quantity * max(1, booking.ticket_type.group_size or 1)
     existing = booking.tickets.count()
-    for _ in range(max(0, booking.quantity - existing)):
+    for _ in range(max(0, people - existing)):
         Ticket.objects.create(booking=booking, ticket_type=booking.ticket_type)
 
 

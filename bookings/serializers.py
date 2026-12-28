@@ -3,7 +3,6 @@ from rest_framework import serializers
 from bookings.models import Booking
 from tickettypes.models import TicketType
 from leads.models import Lead
-from tickets.serializers import TicketSerializer
 from coupons.models import Coupon
 from django.utils import timezone
 from django.db import transaction
@@ -23,7 +22,11 @@ class BookingSerializer(serializers.ModelSerializer):
         slug_field="code", queryset=Coupon.objects.all(), required=False
     )
     # TODO: Add tickets
-    tickets = TicketSerializer(many=True, read_only=True)
+    tickets = serializers.SerializerMethodField()
+    refund = serializers.SerializerMethodField()
+    # Code of the promo link the buyer arrived through (/e/<code>), if any.
+    promo = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    is_free = serializers.SerializerMethodField()
 
     class Meta:
         model = Booking
@@ -54,6 +57,9 @@ class BookingSerializer(serializers.ModelSerializer):
             "coupon",
             "marketing_opt_in",
             "requires_review",
+            "promo",
+            "is_free",
+            "refund",
         ]
         # Everything about money and status is set by the server, never by the buyer.
         read_only_fields = [
@@ -106,7 +112,28 @@ class BookingSerializer(serializers.ModelSerializer):
             "ticket_type_code": obj.ticket_type.ticket_type_code,
             "name": obj.ticket_type.name,
             "price": obj.ticket_type.price,
+            "group_size": obj.ticket_type.group_size,
         }
+
+    def get_tickets(self, obj):
+        from tickets.serializers import tickets_for_booking_page
+
+        return tickets_for_booking_page(obj, self.context)
+
+    def get_refund(self, obj):
+        r = obj.refund_requests.order_by("-created_at").first()
+        if not r:
+            return None
+        return {
+            "reference": r.reference,
+            "status": r.status,
+            "amount": float(r.amount),
+            "organizer_note": r.organizer_note,
+            "created_at": r.created_at,
+        }
+
+    def get_is_free(self, obj):
+        return obj.amount == 0
 
     def validate(self, attrs):
         ticket_type = attrs.get("ticket_type")
@@ -141,6 +168,10 @@ class BookingSerializer(serializers.ModelSerializer):
         if quantity > 50:
             raise serializers.ValidationError(
                 {"quantity": "You can book at most 50 tickets at a time."}
+            )
+        if ticket_type.price == 0 and quantity > 10:
+            raise serializers.ValidationError(
+                {"quantity": "You can get at most 10 free tickets at a time."}
             )
         # Seat availability is checked again under a row lock in create().
 
@@ -192,6 +223,13 @@ class BookingSerializer(serializers.ModelSerializer):
         return normalized
 
     def create(self, validated_data):
+        promo_code = (validated_data.pop("promo", "") or "").strip()
+        if promo_code:
+            from events.models import PromoLink
+
+            validated_data["promo_link"] = PromoLink.objects.filter(
+                code=promo_code, is_active=True, event=validated_data["ticket_type"].event
+            ).first()
         ticket_type = validated_data["ticket_type"]
         quantity = validated_data.get("quantity", 1)
 
@@ -218,5 +256,12 @@ class BookingSerializer(serializers.ModelSerializer):
                 email=booking.email,
                 phone=booking.phone,
                 message=f"Opted in while booking {booking.quantity} x {booking.ticket_type.name} for {booking.ticket_type.event.name}",
+            )
+        # Free tickets (price 0, or a 100% promo code) skip M-Pesa: confirmed and sent now.
+        if booking.amount == 0:
+            from bookings.payments import confirm_payment
+
+            booking, _ = confirm_payment(
+                booking.pk, amount_paid=0, method="Free", description="Free ticket"
             )
         return booking

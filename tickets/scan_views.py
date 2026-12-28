@@ -42,6 +42,7 @@ def check_gate_authorization(request, event):
        URLs end up in logs and browser history.
     Wrong PINs are counted per event and IP and lock the IP out for 15 minutes.
     """
+    request.gate_staff = None
     if is_organizer(request, event):
         return True, "Authenticated Organizer"
 
@@ -57,6 +58,15 @@ def check_gate_authorization(request, event):
             str(passcode).strip().upper(), event.gate_passcode.strip().upper()
         ):
             return True, "Authorized via Passcode"
+    if passcode:
+        # Each gate staff member's own PIN, so check-ins show who let people in.
+        from events.models import GateStaff
+
+        wanted = str(passcode).strip().upper()
+        for staff in GateStaff.objects.filter(event=event, is_active=True):
+            if hmac.compare_digest(wanted, staff.pin.upper()):
+                request.gate_staff = staff
+                return True, f"Gate staff: {staff.name}"
 
     if passcode:
         try:
@@ -66,7 +76,7 @@ def check_gate_authorization(request, event):
     return False, "Invalid gate authorization"
 
 
-def _admit(ticket, gate_station, user):
+def _admit(ticket, gate_station, user, staff=None):
     """
     Mark the ticket used only if it is still unused, in one UPDATE, so two gates
     scanning the same ticket at the same moment can't both admit it.
@@ -77,6 +87,7 @@ def _admit(ticket, gate_station, user):
         used_at=now,
         gate_station=gate_station,
         scanned_by=user if user.is_authenticated else None,
+        checked_in_by_staff=staff,
         updated_at=now,
     )
     if updated:
@@ -149,6 +160,7 @@ class TicketScanView(APIView):
                 status="NOT_FOUND",
                 gate_station=gate_station,
                 scanned_by=request.user if request.user.is_authenticated else None,
+                gate_staff=getattr(request, "gate_staff", None),
                 notes="Ticket not found in system",
             )
             return Response(
@@ -169,6 +181,7 @@ class TicketScanView(APIView):
                 status="INVALID_EVENT",
                 gate_station=gate_station,
                 scanned_by=request.user if request.user.is_authenticated else None,
+                gate_staff=getattr(request, "gate_staff", None),
                 notes=f"Ticket belongs to different event ({ticket_event.name if ticket_event else 'Unknown'})",
             )
             return Response(
@@ -188,6 +201,7 @@ class TicketScanView(APIView):
                 status="UNPAID",
                 gate_station=gate_station,
                 scanned_by=request.user if request.user.is_authenticated else None,
+                gate_staff=getattr(request, "gate_staff", None),
                 notes=f"Booking payment status is {ticket.booking.payment_status}",
             )
             return Response(
@@ -195,6 +209,23 @@ class TicketScanView(APIView):
                     "status": "UNPAID",
                     "error": f"Ticket is unpaid. Payment status: {ticket.booking.payment_status}",
                 },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Cancelled tickets (approved refunds) can't get in.
+        if ticket.is_void:
+            TicketScanLog.objects.create(
+                ticket=ticket,
+                event_code=event_code,
+                scanned_code=clean_code,
+                status="VOID",
+                gate_station=gate_station,
+                scanned_by=request.user if request.user.is_authenticated else None,
+                gate_staff=getattr(request, "gate_staff", None),
+                notes="Ticket was cancelled (refund)",
+            )
+            return Response(
+                {"status": "VOID", "error": "This ticket was cancelled and can't be used."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -207,13 +238,14 @@ class TicketScanView(APIView):
                 status="ALREADY_USED",
                 gate_station=gate_station,
                 scanned_by=request.user if request.user.is_authenticated else None,
+                gate_staff=getattr(request, "gate_staff", None),
                 notes=f"Duplicate entry attempt. First scanned at {ticket.used_at} at {ticket.gate_station}",
             )
             return Response(
                 {
                     "status": "ALREADY_USED",
                     "error": "⚠️ TICKET ALREADY SCANNED!",
-                    "attendee_name": ticket.booking.name,
+                    "attendee_name": ticket.holder_name or ticket.booking.name,
                     "ticket_type": ticket.ticket_type.name if ticket.ticket_type else "General",
                     "first_used_at": ticket.used_at,
                     "first_gate_station": ticket.gate_station,
@@ -224,7 +256,7 @@ class TicketScanView(APIView):
             )
 
         # Valid scan - mark used (atomically)
-        admitted, now = _admit(ticket, gate_station, request.user)
+        admitted, now = _admit(ticket, gate_station, request.user, getattr(request, "gate_staff", None))
         if not admitted:
             ticket.refresh_from_db()
             TicketScanLog.objects.create(
@@ -234,13 +266,14 @@ class TicketScanView(APIView):
                 status="ALREADY_USED",
                 gate_station=gate_station,
                 scanned_by=request.user if request.user.is_authenticated else None,
+                gate_staff=getattr(request, "gate_staff", None),
                 notes="Scanned at another gate at the same moment",
             )
             return Response(
                 {
                     "status": "ALREADY_USED",
                     "error": "⚠️ TICKET ALREADY SCANNED!",
-                    "attendee_name": ticket.booking.name,
+                    "attendee_name": ticket.holder_name or ticket.booking.name,
                     "first_used_at": ticket.used_at,
                     "first_gate_station": ticket.gate_station,
                     "ticket_code": ticket.ticket_code,
@@ -256,6 +289,7 @@ class TicketScanView(APIView):
             status="VALID",
             gate_station=gate_station,
             scanned_by=request.user if request.user.is_authenticated else None,
+            gate_staff=getattr(request, "gate_staff", None),
             notes="Successful check-in",
         )
 
@@ -263,7 +297,7 @@ class TicketScanView(APIView):
             {
                 "status": "VALID",
                 "message": "Entry Approved",
-                "attendee_name": ticket.booking.name,
+                "attendee_name": ticket.holder_name or ticket.booking.name,
                 "phone": ticket.booking.phone,
                 "email": ticket.booking.email,
                 "ticket_type": ticket.ticket_type.name if ticket.ticket_type else "General",
@@ -298,6 +332,7 @@ class GateStatsView(APIView):
         all_tickets = Ticket.objects.filter(
             booking__ticket_type__event=event,
             booking__payment_status="COMPLETED",
+            is_void=False,
         )
         total_sold = all_tickets.count()
         total_checked_in = all_tickets.filter(is_used=True).count()
@@ -329,6 +364,7 @@ class GateStatsView(APIView):
                     "status": log.status,
                     "scanned_code": log.scanned_code,
                     "gate_station": log.gate_station,
+                    "gate_staff": log.gate_staff.name if log.gate_staff_id else None,
                     "created_at": log.created_at,
                     "attendee_name": log.ticket.booking.name if log.ticket and log.ticket.booking else None,
                     "ticket_type": log.ticket.ticket_type.name if log.ticket and log.ticket.ticket_type else None,
@@ -348,6 +384,13 @@ class GateStatsView(APIView):
                 "check_in_rate_percent": check_in_rate,
                 "tier_breakdown": tier_breakdown,
                 "recent_logs": recent_logs,
+                "signed_in_as": getattr(request.gate_staff, "name", None),
+                "staff_breakdown": [
+                    {"name": s.name, "checked_in": s.checked_in_tickets.count()}
+                    for s in event.gate_staff.all()
+                ]
+                if organizer
+                else [],
             },
             status=status.HTTP_200_OK,
         )
@@ -382,6 +425,8 @@ class GateAttendeeSearchView(APIView):
                 | Q(booking__phone__icontains=q)
                 | Q(booking__email__icontains=q)
                 | Q(booking__booking_code__icontains=q)
+                | Q(holder_name__icontains=q)
+                | Q(holder_phone__icontains=q)
                 | Q(ticket_code__icontains=q)
                 | Q(reference__icontains=q)
             )
@@ -396,9 +441,11 @@ class GateAttendeeSearchView(APIView):
                     "is_used": t.is_used,
                     "used_at": t.used_at,
                     "gate_station": t.gate_station,
-                    "attendee_name": t.booking.name,
-                    "phone": t.booking.phone,
-                    "email": t.booking.email,
+                    "attendee_name": t.holder_name or t.booking.name,
+                    "phone": t.holder_phone or t.booking.phone,
+                    "email": t.holder_email or t.booking.email,
+                    "is_void": t.is_void,
+                    "transferred": bool(t.transferred_at),
                     "ticket_type": t.ticket_type.name if t.ticket_type else "General",
                     "booking_code": t.booking.booking_code,
                     # M-Pesa receipts are for the organizer only, not gate staff.
@@ -449,7 +496,7 @@ class GateManualCheckInView(APIView):
                 {
                     "status": "ALREADY_USED",
                     "error": f"Ticket already used at {ticket.used_at} by {ticket.gate_station}",
-                    "attendee_name": ticket.booking.name,
+                    "attendee_name": ticket.holder_name or ticket.booking.name,
                 },
                 status=status.HTTP_409_CONFLICT,
             )
@@ -460,7 +507,13 @@ class GateManualCheckInView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        admitted, now = _admit(ticket, gate_station, request.user)
+        if ticket.is_void:
+            return Response(
+                {"status": "VOID", "error": "This ticket was cancelled and can't be used."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        admitted, now = _admit(ticket, gate_station, request.user, getattr(request, "gate_staff", None))
         if not admitted:
             return Response(
                 {"status": "ALREADY_USED", "error": "Ticket already used."},
@@ -474,6 +527,7 @@ class GateManualCheckInView(APIView):
             status="VALID",
             gate_station=gate_station,
             scanned_by=request.user if request.user.is_authenticated else None,
+            gate_staff=getattr(request, "gate_staff", None),
             notes="Manual check-in by operator",
         )
 
@@ -481,7 +535,7 @@ class GateManualCheckInView(APIView):
             {
                 "status": "VALID",
                 "message": "Manual check-in successful",
-                "attendee_name": ticket.booking.name,
+                "attendee_name": ticket.holder_name or ticket.booking.name,
                 "ticket_type": ticket.ticket_type.name if ticket.ticket_type else "General",
                 "checked_in_at": now,
             },

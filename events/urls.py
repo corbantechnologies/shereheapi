@@ -19,6 +19,8 @@ from events.settlement_views import (
     AdminPayoutActionView,
 )
 
+from events import feature_views as fv
+
 app_name = "events"
 
 urlpatterns = [
@@ -29,6 +31,9 @@ urlpatterns = [
         PlatformAdminStatsView.as_view(),
         name="platform-admin-stats",
     ),
+    path("meta/", fv.EventMetaView.as_view(), name="event-meta"),
+    path("sitemap/", fv.EventSitemapView.as_view(), name="event-sitemap"),
+    path("promo/<slug:code>/", fv.PromoLinkOpenView.as_view(), name="promo-open"),
     path(
         "payouts/<str:reference>/",
         AdminPayoutActionView.as_view(),
@@ -69,6 +74,22 @@ urlpatterns = [
         EventPayoutRequestView.as_view(),
         name="event-payout-request",
     ),
+    path("<str:event_code>/feature/", fv.FeatureEventView.as_view(), name="event-feature"),
+    path("<str:event_code>/promo-links/", fv.PromoLinkListCreateView.as_view(), name="promo-links"),
+    path(
+        "<str:event_code>/promo-links/<str:reference>/",
+        fv.PromoLinkDetailView.as_view(),
+        name="promo-link-detail",
+    ),
+    path("<str:event_code>/waitlist/", fv.WaitlistView.as_view(), name="waitlist"),
+    path("<str:event_code>/waitlist/notify/", fv.WaitlistNotifyView.as_view(), name="waitlist-notify"),
+    path("<str:event_code>/gate-staff/", fv.GateStaffListCreateView.as_view(), name="gate-staff"),
+    path(
+        "<str:event_code>/gate-staff/<str:reference>/",
+        fv.GateStaffDetailView.as_view(),
+        name="gate-staff-detail",
+    ),
+    path("<str:event_code>/report/", fv.EventReportView.as_view(), name="event-report"),
     path(
         "<str:event_code>/gate-passcode/rotate/",
         GatePasscodeRotateView.as_view(),

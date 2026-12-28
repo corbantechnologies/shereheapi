@@ -60,9 +60,23 @@ class Event(UniversalIdModel, TimeStampedModel, ReferenceModel):
     )
     category = models.CharField(
         max_length=100,
-        default="Music & Concerts",
+        default="Other",
         blank=True,
-        help_text="Event Category (e.g. Music & Concerts, Festivals, Tech & Business)",
+        db_index=True,
+        help_text="One of events.catalog.CATEGORIES",
+    )
+    town = models.CharField(
+        max_length=60,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="One of events.catalog.TOWNS (where the event happens)",
+    )
+    is_featured = models.BooleanField(
+        default=False, help_text="Shown at the top of the home page. Set by Sherehe admins."
+    )
+    featured_rank = models.PositiveSmallIntegerField(
+        default=0, help_text="Lower numbers show first among featured events."
     )
     gate_passcode = models.CharField(
         max_length=20,
@@ -127,6 +141,9 @@ class PayoutRequest(UniversalIdModel, TimeStampedModel, ReferenceModel):
     mpesa_transaction_id = models.CharField(max_length=100, blank=True, null=True)
     notes = models.TextField(blank=True, null=True)
     disbursed_at = models.DateTimeField(blank=True, null=True)
+    is_automatic = models.BooleanField(
+        default=False, help_text="Created by the weekly / KES 100,000 payout run, not by the organizer."
+    )
 
     class Meta:
         verbose_name = "Payout Request"
@@ -147,3 +164,89 @@ class PayoutRequest(UniversalIdModel, TimeStampedModel, ReferenceModel):
     def __str__(self):
         return f"{self.event.name} - KES {self.net_payout_amount} ({self.status})"
 
+
+class PromoLink(UniversalIdModel, TimeStampedModel, ReferenceModel):
+    """
+    A tracked link for one event (e.g. one per influencer or partner). Buyers who arrive
+    through /e/<code> are counted, and bookings made after that carry the link, so the
+    organizer can see which partner sold what.
+    """
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="promo_links")
+    name = models.CharField(max_length=120, help_text="Who the link is for, e.g. 'DJ Joe'")
+    code = models.SlugField(max_length=40, unique=True)
+    clicks = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
+
+
+class WaitlistEntry(UniversalIdModel, TimeStampedModel, ReferenceModel):
+    """A buyer waiting for tickets to a sold-out event or ticket type."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="waitlist")
+    ticket_type = models.ForeignKey(
+        "tickettypes.TicketType",
+        on_delete=models.CASCADE,
+        related_name="waitlist",
+        null=True,
+        blank=True,
+        help_text="Blank means any ticket type of the event.",
+    )
+    name = models.CharField(max_length=255)
+    phone = models.CharField(max_length=25)
+    email = models.EmailField(blank=True, null=True)
+    notified_at = models.DateTimeField(null=True, blank=True)
+    notify_status = models.CharField(max_length=20, blank=True, default="")
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["event", "ticket_type", "phone"], name="unique_waitlist_phone"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.name} waiting for {self.event.name}"
+
+
+class GateStaff(UniversalIdModel, TimeStampedModel, ReferenceModel):
+    """
+    One person checking tickets at the gate, with their own PIN, so each check-in
+    shows who let the person in. The event's shared gate PIN still works.
+    """
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="gate_staff")
+    name = models.CharField(max_length=120)
+    phone = models.CharField(max_length=25, blank=True, default="")
+    pin = models.CharField(max_length=20)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["event", "pin"], name="unique_gate_staff_pin")
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.event.name})"
+
+
+class EventReminder(models.Model):
+    """The day-before reminder for one booking. One row per booking, sent once."""
+
+    booking = models.OneToOneField(
+        "bookings.Booking", on_delete=models.CASCADE, related_name="reminder"
+    )
+    whatsapp_status = models.CharField(max_length=10, blank=True, default="")
+    email_status = models.CharField(max_length=10, blank=True, default="")
+    last_error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Reminder for {self.booking_id}"

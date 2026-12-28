@@ -23,9 +23,11 @@ def calculate_event_settlement(event):
     """
     Calculates gross sales, platform fee, disbursed payouts, and net withdrawable balance.
     """
+    # Approved refunds are owed back to the buyer, so they leave the organizer's balance
+    # straight away (refunded bookings are REVERSED and drop out on their own).
     completed_bookings = Booking.objects.filter(
         ticket_type__event=event, payment_status="COMPLETED", requires_review=False
-    )
+    ).exclude(refund_requests__status="APPROVED")
 
     totals = completed_bookings.aggregate(tickets=Sum("quantity"), gross=Sum("amount"))
     total_tickets_sold = totals["tickets"] or 0
@@ -84,6 +86,7 @@ def calculate_event_settlement(event):
             "status": p.status,
             "mpesa_transaction_id": p.mpesa_transaction_id,
             "notes": p.notes,
+            "is_automatic": p.is_automatic,
             "created_at": p.created_at.isoformat(),
             "disbursed_at": p.disbursed_at.isoformat() if p.disbursed_at else None,
         }
@@ -299,6 +302,7 @@ class PlatformAdminStatsView(APIView):
                 "status": p.status,
                 "mpesa_transaction_id": p.mpesa_transaction_id,
                 "notes": p.notes,
+                "is_automatic": p.is_automatic,
                 "created_at": p.created_at.isoformat(),
                 "disbursed_at": p.disbursed_at.isoformat() if p.disbursed_at else None,
             }

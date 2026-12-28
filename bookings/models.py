@@ -32,6 +32,13 @@ class Booking(UniversalIdModel, TimeStampedModel, ReferenceModel):
         blank=True,
         null=True,
     )
+    promo_link = models.ForeignKey(
+        "events.PromoLink",
+        on_delete=models.SET_NULL,
+        related_name="bookings",
+        blank=True,
+        null=True,
+    )
     name = models.CharField(max_length=255)
     email = models.EmailField(blank=True, null=True)
     phone = models.CharField(max_length=25)
@@ -102,3 +109,33 @@ class Booking(UniversalIdModel, TimeStampedModel, ReferenceModel):
             self.amount = self.calculate_amount()
             self.event = self.ticket_type.event.name
         super().save(*args, **kwargs)
+
+
+class RefundRequest(UniversalIdModel, TimeStampedModel, ReferenceModel):
+    """
+    A buyer asks for their money back from the ticket page. The organizer approves or
+    declines. Approving cancels the tickets; Sherehe then sends the money back by M-Pesa
+    and marks the request refunded, which takes it out of the organizer's balance.
+    """
+
+    STATUS_CHOICES = (
+        ("PENDING", "Waiting for the organizer"),
+        ("APPROVED", "Approved, refund to be sent"),
+        ("DECLINED", "Declined"),
+        ("REFUNDED", "Refunded"),
+    )
+
+    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="refund_requests")
+    reason = models.TextField()
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="PENDING")
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    organizer_note = models.TextField(blank=True, default="")
+    decided_at = models.DateTimeField(null=True, blank=True)
+    refunded_at = models.DateTimeField(null=True, blank=True)
+    mpesa_reference = models.CharField(max_length=100, blank=True, default="")
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Refund {self.booking.booking_code} ({self.status})"
