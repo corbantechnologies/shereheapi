@@ -35,3 +35,12 @@ class TicketScanLogAdmin(admin.ModelAdmin):
 admin.site.register(Ticket, TicketAdmin)
 admin.site.register(TicketScanLog, TicketScanLogAdmin)
 
+
+
+from tickets.models import TicketTransfer  # noqa: E402
+
+
+@admin.register(TicketTransfer)
+class TicketTransferAdmin(admin.ModelAdmin):
+    list_display = ("ticket", "from_name", "to_name", "to_phone", "created_at")
+    search_fields = ("from_name", "to_name", "to_phone", "old_ticket_code")

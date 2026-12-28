@@ -16,6 +16,9 @@ class TicketSerializer(serializers.ModelSerializer):
             "ticket_code",
             "qr_code",
             "is_used",
+            "is_void",
+            "holder_name",
+            "transferred_at",
             "created_at",
             "updated_at",
             "booking_info",
@@ -49,6 +52,12 @@ class TicketSerializer(serializers.ModelSerializer):
             "reference": obj.booking.reference,
         }
 
+        if obj.transferred_at:
+            # The new holder sees their own name, not the buyer's contact details or the
+            # booking reference (which would open the buyer's other tickets).
+            info["name"] = obj.holder_name
+            for key in ("email", "phone", "reference", "booking_code"):
+                info.pop(key, None)
         request = self.context.get("request")
         is_manager = False
         if request and request.user and request.user.is_authenticated:
@@ -72,3 +81,28 @@ class TicketSerializer(serializers.ModelSerializer):
                 info.pop(field, None)
 
         return info
+
+
+def tickets_for_booking_page(booking, context):
+    """
+    Tickets as the buyer's booking page shows them. A ticket given to someone else
+    shows who has it, without its QR code or links.
+    """
+    rows = []
+    for ticket in booking.tickets.all():
+        if ticket.transferred_at:
+            rows.append(
+                {
+                    "reference": None,
+                    "ticket_code": None,
+                    "qr_code": None,
+                    "is_used": ticket.is_used,
+                    "is_void": ticket.is_void,
+                    "holder_name": ticket.holder_name,
+                    "transferred_at": ticket.transferred_at,
+                    "ticket_type": str(ticket.ticket_type_id) if ticket.ticket_type_id else None,
+                }
+            )
+        else:
+            rows.append(TicketSerializer(ticket, context=context).data)
+    return rows

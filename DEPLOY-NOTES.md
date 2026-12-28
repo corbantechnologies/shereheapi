@@ -25,6 +25,8 @@ See `shereheapi/.env.example` for the full list. These ones matter:
 | `MARKETING_AGENCY_API_URL`, `MARKETING_AGENCY_API_KEY` | The LJK developer API and a Sherehe API key created in the LJK portal (`ljk_live_...`). The Sherehe business on LJK needs API access and credits. |
 | `LJK_TICKET_TEMPLATE_NAME`, `LJK_TICKET_TEMPLATE_LANGUAGE` | The approved WhatsApp template for tickets (see section 3). If empty, tickets go by email only. |
 | `LJK_OTP_TEMPLATE_NAME`, `LJK_OTP_TEMPLATE_LANGUAGE` | The approved WhatsApp Authentication template for payout-number codes (see section 3). Without it organizers can't confirm a payout number. |
+| `LJK_REMINDER_TEMPLATE_NAME`, `LJK_WAITLIST_TEMPLATE_NAME`, `LJK_EXTRA_TEMPLATE_LANGUAGE` | Optional templates for the day-before reminder and the "tickets are back" waitlist alert (see section 3). If empty, those go by email only. |
+| `AUTO_PAYOUTS_ENABLED`, `AUTO_PAYOUT_THRESHOLD` | Automatic payout requests (default on, KES 100,000). See section 6. |
 
 Sherehe sends no SMS. Tickets go by WhatsApp, with the buyer's email (Resend) as the backup.
 
@@ -59,6 +61,11 @@ Sherehe sends: name, "2 x Regular", event name, date, venue, ticket link. Meta r
 If the buyer gave an email address, the ticket email (with the QR codes) always goes too. That is the backup when the WhatsApp fails, including when Meta fails it minutes later (for example a number that isn't on WhatsApp), which Sherehe doesn't hear about. A buyer with no email whose WhatsApp fails can still open their tickets on the booking page after payment.
 
 Also create an **Authentication** template, for example `sherehe_payout_code`, for payout-number codes. Meta writes the body itself ("{{1}} is your verification code..."); add the "Copy code" button. Payout codes go by WhatsApp only, never by email, because the code has to prove the organizer holds that phone number.
+
+Two more optional **Utility** templates:
+
+- `sherehe_event_reminder`, 5 variables: name, event name, date and time, venue, ticket link. For example: `Hi {{1}}, {{2}} is tomorrow, {{3}} at {{4}}. Your tickets: {{5}} See you there!`
+- `sherehe_tickets_back`, 3 variables: name, event name, event link. For example: `Hi {{1}}, tickets for {{2}} are back on sale: {{3}} First come, first served.`
 
 ## 4. What the migrations do to existing data
 
@@ -109,3 +116,15 @@ To review or commit on your machine:
 git status
 git diff
 ```
+
+## 6. Features added December 2026
+
+- **Categories and towns** are fixed lists (`events/catalog.py`). Migration `events 0015` moves old categories onto the list and guesses each event's town from its venue.
+- **Free events:** a 0-shilling ticket is confirmed when booked (no M-Pesa), at most 10 per booking.
+- **Group tickets:** a ticket type with group size 10 issues 10 QR tickets per purchase.
+- **Waitlist, day-before reminders, automatic payouts** run in the worker (`run_worker --loop`), so the worker service must be running.
+- **Payouts happen both ways:** organizers can ask any time (WhatsApp code), and the worker makes a request by itself every Friday from 12:00 (Nairobi) and whenever an event's balance reaches `AUTO_PAYOUT_THRESHOLD`. Automatic requests need a verified organizer with a confirmed payout number and still need a Sherehe admin to approve and send them.
+- **Refunds:** buyers ask on their booking page before the event; the organizer approves or declines; approved tickets stop working at once and the amount leaves the organizer's balance; a Sherehe admin sends the money back by M-Pesa and marks it refunded with the M-Pesa code.
+- **Ticket transfer:** the old QR code and link stop working; the new holder gets a new ticket by WhatsApp/email.
+- **Gate staff:** each person gets their own 6-character PIN per event; check-ins record who let each person in. The event PIN still works.
+

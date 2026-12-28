@@ -39,6 +39,11 @@ class TicketType(UniversalIdModel, TimeStampedModel, ReferenceModel):
         blank=True,
         help_text="When ticket sales end. Leave blank to sell until event ends.",
     )
+    group_size = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text="People admitted per ticket bought, e.g. 10 for 'Table of 10'. Each person gets their own QR code.",
+    )
     is_active = models.BooleanField(
         default=True,
         help_text="Uncheck to hide this ticket type or stop sales manually.",

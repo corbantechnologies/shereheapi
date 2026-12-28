@@ -40,6 +40,20 @@ class Ticket(UniversalIdModel, TimeStampedModel, ReferenceModel):
         related_name="scanned_tickets",
     )
     gate_station = models.CharField(max_length=100, default="Main Gate", blank=True)
+    checked_in_by_staff = models.ForeignKey(
+        "events.GateStaff",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="checked_in_tickets",
+    )
+    # Who holds the ticket now. Empty means the buyer on the booking.
+    holder_name = models.CharField(max_length=255, blank=True, default="")
+    holder_phone = models.CharField(max_length=25, blank=True, default="")
+    holder_email = models.EmailField(blank=True, default="")
+    transferred_at = models.DateTimeField(null=True, blank=True)
+    # Cancelled tickets (approved refunds) can't be scanned in.
+    is_void = models.BooleanField(default=False)
 
     class Meta:
         verbose_name = "Ticket"
@@ -105,6 +119,7 @@ class TicketScanLog(UniversalIdModel, TimeStampedModel):
         ("INVALID_EVENT", "Invalid Event"),
         ("NOT_FOUND", "Ticket Not Found"),
         ("UNPAID", "Unpaid Booking"),
+        ("VOID", "Cancelled ticket"),
     )
     ticket = models.ForeignKey(
         Ticket,
@@ -125,6 +140,13 @@ class TicketScanLog(UniversalIdModel, TimeStampedModel):
         related_name="ticket_scan_logs",
     )
     notes = models.TextField(blank=True, null=True)
+    gate_staff = models.ForeignKey(
+        "events.GateStaff",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="scan_logs",
+    )
 
     class Meta:
         verbose_name = "Ticket Scan Log"
@@ -134,3 +156,17 @@ class TicketScanLog(UniversalIdModel, TimeStampedModel):
     def __str__(self):
         return f"{self.status} - {self.scanned_code} ({self.created_at})"
 
+
+class TicketTransfer(UniversalIdModel, TimeStampedModel):
+    """History of a ticket changing hands. The old QR code stops working at each transfer."""
+
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name="transfers")
+    from_name = models.CharField(max_length=255)
+    from_phone = models.CharField(max_length=25, blank=True, default="")
+    to_name = models.CharField(max_length=255)
+    to_phone = models.CharField(max_length=25)
+    to_email = models.EmailField(blank=True, default="")
+    old_ticket_code = models.CharField(max_length=100)
+
+    class Meta:
+        ordering = ["-created_at"]

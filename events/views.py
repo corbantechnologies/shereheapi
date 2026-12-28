@@ -28,7 +28,42 @@ class EventListCreateView(generics.ListCreateAPIView):
         serializer.save(manager=self.request.user)
 
     def get_queryset(self):
-        return _visible_events(self.request, super().get_queryset())
+        qs = _visible_events(self.request, super().get_queryset()).prefetch_related(
+            "ticket_types"
+        )
+        return filter_events(self.request, qs)
+
+
+def filter_events(request, qs):
+    """
+    Browse filters for the events list:
+    ?category=Music  ?town=Mombasa  ?featured=1  ?company=<company_code>
+    ?q=<words in name, venue or town>  ?upcoming=1 (today or later, not closed)
+    ?public=1 (only published events, even for a signed-in organizer)
+    """
+    from django.db.models import Q
+    from django.utils import timezone
+
+    p = request.query_params
+    if p.get("public") in ("1", "true"):
+        qs = qs.filter(is_published=True)
+    if p.get("category"):
+        qs = qs.filter(category=p["category"])
+    if p.get("town"):
+        qs = qs.filter(town=p["town"])
+    if p.get("featured") in ("1", "true"):
+        qs = qs.filter(is_featured=True).order_by("featured_rank", "start_date")
+    if p.get("company"):
+        qs = qs.filter(company__company_code=p["company"])
+    if p.get("upcoming") in ("1", "true"):
+        today = timezone.localdate()
+        qs = qs.filter(is_closed=False).filter(
+            Q(start_date__gte=today) | Q(end_date__gte=today)
+        )
+    if p.get("q"):
+        q = p["q"].strip()
+        qs = qs.filter(Q(name__icontains=q) | Q(venue__icontains=q) | Q(town__icontains=q))
+    return qs
 
 
 class EventRetrieveUpdateDestroyView(generics.RetrieveUpdateDestroyAPIView):
