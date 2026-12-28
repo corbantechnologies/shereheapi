@@ -322,6 +322,7 @@ class PlatformAdminStatsView(APIView):
                 "pending_payouts_count": all_payouts.filter(status="PENDING").count(),
                 "bookings_needing_review": needs_review,
                 "recent_payouts": recent_payouts_data,
+                "setup_warnings": _setup_warnings(),
             },
             status=status.HTTP_200_OK,
         )
@@ -399,4 +400,27 @@ class AdminPayoutActionView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+def _setup_warnings():
+    """Server settings that are missing, in plain words, for the admin overview."""
+    from django.conf import settings as conf
+
+    from mpesa import daraja
+
+    warnings = []
+    missing = daraja.missing_settings()
+    if missing:
+        warnings.append(
+            "M-Pesa payments are off: buyers see \"Payments are temporarily unavailable\". "
+            f"Set {', '.join(missing)} on the API service in Railway."
+        )
+    if not conf.BUCKET:
+        warnings.append(
+            "No storage bucket: uploaded images are kept on the server's disk and are lost on each deploy. "
+            "Add a Railway bucket and its BUCKET, ENDPOINT, REGION, ACCESS_KEY_ID and SECRET_ACCESS_KEY variables."
+        )
+    if not conf.REDIS_URL:
+        warnings.append("No Redis: add a Railway Redis service and set REDIS_URL on web and worker for shared limits and faster pages.")
+    return warnings
 

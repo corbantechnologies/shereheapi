@@ -30,6 +30,8 @@ See `shereheapi/.env.example` for the full list. These ones matter:
 | `REDIS_URL` | Optional but recommended. The Railway Redis service's URL (reference it from Redis in **both** web and worker). Rate limits, the gate wrong-PIN lock and the public events list are then shared by every process. Without it each process keeps its own memory cache. |
 | `PUBLIC_EVENTS_CACHE_SECONDS` | Default 60. How long the public events list and category/town counts can be served from cache. Editing an event or ticket type clears it at once; `0` turns it off. |
 | `WEB_CONCURRENCY`, `GUNICORN_THREADS` | Defaults 3 and 4: 3 gunicorn workers with 4 threads each, so one slow request no longer blocks everyone. Lower `WEB_CONCURRENCY` to 2 if the service runs short of memory. |
+| `BUCKET`, `ENDPOINT`, `REGION`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` | The Railway bucket for uploaded images (event posters, logos, banners). Reference them from the bucket in **both** web and worker. Without a bucket images go to the server's disk and are lost on each deploy. Images are shown at `{BASE_URL}/media/...`, which redirects to a one-hour signed link (Railway buckets are private). `BUCKET_ADDRESSING_STYLE` (default `virtual`): set `path` only if the bucket's Credentials tab says so. |
+| `CLOUDINARY_NAME` | Keep it only until old images are moved: the worker copies images still on Cloudinary into the bucket, 20 at a time. When its log stops showing `media: moved ...`, delete `CLOUDINARY_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET`. |
 | `DB_CONN_MAX_AGE` | Default 60 seconds. Database connections are reused between requests. |
 
 Sherehe sends no SMS. Tickets go by WhatsApp, with the buyer's email (Resend) as the backup.
@@ -47,6 +49,8 @@ Sherehe needs two Railway services, both deployed from this repo and sharing the
   - marks unpaid bookings EXPIRED.
 
   Without the worker, the first delivery attempt still happens straight after payment, but nothing is retried and missed payments are not reconciled.
+
+**Bucket (required for images):** in the Railway project click **New > Bucket**. In the web and worker services add `BUCKET=${{Bucket.BUCKET}}`, `ENDPOINT=${{Bucket.ENDPOINT}}`, `REGION=${{Bucket.REGION}}`, `ACCESS_KEY_ID=${{Bucket.ACCESS_KEY_ID}}`, `SECRET_ACCESS_KEY=${{Bucket.SECRET_ACCESS_KEY}}` (use the bucket's name if it isn't "Bucket").
 
 **Redis (recommended):** in the Railway project click **New > Database > Redis**. Then in the web and worker services add a variable `REDIS_URL` with the value `${{Redis.REDIS_URL}}` and redeploy. Nothing else to set up.
 

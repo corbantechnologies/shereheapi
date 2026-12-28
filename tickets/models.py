@@ -4,7 +4,6 @@ from io import BytesIO
 
 import qrcode
 from django.db import models
-from cloudinary.models import CloudinaryField
 from django.conf import settings
 
 from accounts.abstracts import UniversalIdModel, TimeStampedModel, ReferenceModel
@@ -27,9 +26,8 @@ class Ticket(UniversalIdModel, TimeStampedModel, ReferenceModel):
     ticket_code = models.CharField(
         max_length=100, unique=True, default=generate_ticket_code, editable=False
     )
-    # Legacy: QR images used to be uploaded to Cloudinary (and were all broken, see
-    # qr_payload). QR codes are now generated on request at qr_code_url.
-    qr_code = CloudinaryField("tickets_qr_code", blank=True, null=True)
+    # Legacy, unused: QR codes are generated on request at qr_code_url.
+    qr_code = models.CharField(max_length=255, blank=True, null=True)
     is_used = models.BooleanField(default=False)
     used_at = models.DateTimeField(null=True, blank=True)
     scanned_by = models.ForeignKey(

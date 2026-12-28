@@ -1,4 +1,6 @@
 from rest_framework import serializers
+
+from shereheapi.media import MediaImageField
 from django.contrib.auth import get_user_model
 from rest_framework.validators import UniqueValidator
 import secrets
@@ -37,7 +39,7 @@ class BaseUserSerializer(serializers.ModelSerializer):
             validate_password_lowercase,
         ],
     )
-    avatar = serializers.ImageField(required=False, use_url=True)
+    avatar = MediaImageField()
     companies = CompanySummarySerializer(many=True, read_only=True)
 
     class Meta:

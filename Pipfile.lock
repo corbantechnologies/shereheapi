@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "715d841d19fb5b9b1edb4eea879b289180616d9de8cd06bf798630173527f19e"
+            "sha256": "a6622fc1eb11c9c9aabe77df4a56fdc4f776594dea97af314a9055a1a275c854"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -23,6 +23,23 @@
             ],
             "markers": "python_version >= '3.9'",
             "version": "==3.11.1"
+        },
+        "boto3": {
+            "hashes": [
+                "sha256:0e86307c47e7306b8625554d3c611e5a13024864c7bca670dd25211f20977b22",
+                "sha256:a431015e3ceb770c82c8742c43ab0371045576f36931ed9701698602d20dd974"
+            ],
+            "index": "pypi",
+            "markers": "python_version >= '3.10'",
+            "version": "==1.45.8"
+        },
+        "botocore": {
+            "hashes": [
+                "sha256:5f17347946d1d13293c2ffba1b8c3ea614adf7a1e55f15190db1325527f05464",
+                "sha256:af24fc2f48b7219ebf327d277c0f1be9bced28151f8a3635e98a5c3c8f4f48b6"
+            ],
+            "markers": "python_version >= '3.10'",
+            "version": "==1.45.8"
         },
         "certifi": {
             "hashes": [
@@ -167,14 +184,6 @@
             "markers": "python_version >= '3.7'",
             "version": "==3.4.6"
         },
-        "cloudinary": {
-            "hashes": [
-                "sha256:62d4374b79d5476de2a86cb6a1da709a5429e02aef474bfc5d99f3e38a1a62ff",
-                "sha256:b4785031179a5ec7010f46665e5c8fad2cae022c18405546f01d257e02f78b1c"
-            ],
-            "index": "pypi",
-            "version": "==1.44.1"
-        },
         "colorama": {
             "hashes": [
                 "sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44",
@@ -218,6 +227,17 @@
             "markers": "python_version >= '3.10'",
             "version": "==25.2"
         },
+        "django-storages": {
+            "extras": [
+                "s3"
+            ],
+            "hashes": [
+                "sha256:11b7b6200e1cb5ffcd9962bd3673a39c7d6a6109e8096f0e03d46fab3d3aabd9",
+                "sha256:7a25ce8f4214f69ac9c7ce87e2603887f7ae99326c316bc8d2d75375e09341c9"
+            ],
+            "markers": "python_version >= '3.7'",
+            "version": "==1.14.6"
+        },
         "djangorestframework": {
             "hashes": [
                 "sha256:166809528b1aced0a17dc66c24492af18049f2c9420dbd0be29422029cfc3ff7",
@@ -243,6 +263,14 @@
             ],
             "markers": "python_version >= '3.8'",
             "version": "==3.11"
+        },
+        "jmespath": {
+            "hashes": [
+                "sha256:472c87d80f36026ae83c6ddd0f1d05d4e510134ed462851fd5f754c8c3cbb88d",
+                "sha256:a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64"
+            ],
+            "markers": "python_version >= '3.9'",
+            "version": "==1.1.0"
         },
         "markdown": {
             "hashes": [
@@ -492,6 +520,14 @@
             "index": "pypi",
             "markers": "python_version >= '3.7'",
             "version": "==2.19.0"
+        },
+        "s3transfer": {
+            "hashes": [
+                "sha256:0b4f8516a5dda809eba31d0838da0222a267363f9d7666fb7f8e03aeed69790f",
+                "sha256:7678443a7355e24cf8ccd23626211aa95080518465c5a89e8b2e74e3989e40bb"
+            ],
+            "markers": "python_version >= '3.10'",
+            "version": "==0.19.5"
         },
         "six": {
             "hashes": [

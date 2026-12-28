@@ -27,10 +27,14 @@ class BookingSerializer(serializers.ModelSerializer):
     # Code of the promo link the buyer arrived through (/e/<code>), if any.
     promo = serializers.CharField(write_only=True, required=False, allow_blank=True)
     is_free = serializers.SerializerMethodField()
+    hold_expires_at = serializers.SerializerMethodField()
+    is_hold_expired = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Booking
         fields = [
+            "hold_expires_at",
+            "is_hold_expired",
             "name",
             "email",
             "phone",
@@ -119,6 +123,16 @@ class BookingSerializer(serializers.ModelSerializer):
         from tickets.serializers import tickets_for_booking_page
 
         return tickets_for_booking_page(obj, self.context)
+
+    def get_hold_expires_at(self, obj):
+        """When an unpaid booking lets go of its seats (None once it is paid or cancelled)."""
+        if obj.status != "PENDING" or not obj.created_at:
+            return None
+        from datetime import timedelta
+
+        from django.conf import settings
+
+        return obj.created_at + timedelta(minutes=int(getattr(settings, "PAYMENT_TIMEOUT_MINUTES", 15)))
 
     def get_refund(self, obj):
         # Sorted in Python so a prefetched list is used without another query.

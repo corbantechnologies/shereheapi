@@ -1,4 +1,6 @@
 from rest_framework import serializers
+
+from shereheapi.media import MediaImageField
 from rest_framework.validators import UniqueValidator
 
 from company.models import Company
@@ -8,8 +10,8 @@ from events.serializers import EventSerializer
 
 class CompanySerializer(serializers.ModelSerializer):
     manager = serializers.CharField(source="manager.username", read_only=True)
-    logo = serializers.ImageField(required=False, use_url=True)
-    banner = serializers.ImageField(required=False, use_url=True)
+    logo = MediaImageField()
+    banner = MediaImageField()
     name = serializers.CharField(
         validators=[UniqueValidator(queryset=Company.objects.all())]
     )
@@ -65,6 +67,7 @@ class CompanySummarySerializer(serializers.ModelSerializer):
     """
 
     company_events = serializers.SerializerMethodField()
+    logo = MediaImageField(read_only=True)
 
     class Meta:
         model = Company

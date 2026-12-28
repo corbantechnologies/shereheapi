@@ -2,7 +2,6 @@ from pathlib import Path
 from datetime import timedelta
 
 import dj_database_url
-import cloudinary
 from corsheaders.defaults import default_headers
 from decouple import config
 from django.core.exceptions import ImproperlyConfigured
@@ -48,7 +47,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework.authtoken",
     "corsheaders",
-    "cloudinary",
+    "storages",
     # Local apps
     "accounts",
     "company",
@@ -250,12 +249,35 @@ REST_FRAMEWORK = {
 # Behind a proxy (Railway/Render/Heroku), DRF identifies clients by X-Forwarded-For.
 REST_FRAMEWORK["NUM_PROXIES"] = config("NUM_PROXIES", default=1, cast=int)
 
-# cloudinary settings
-cloudinary.config(
-    cloud_name=config("CLOUDINARY_NAME", default=""),
-    api_key=config("CLOUDINARY_API_KEY", default=""),
-    api_secret=config("CLOUDINARY_API_SECRET", default=""),
-)
+# Uploaded images (event images, organizer logos and banners).
+# With a Railway bucket (BUCKET, ENDPOINT, REGION, ACCESS_KEY_ID, SECRET_ACCESS_KEY, as the
+# bucket provides them) files go to the bucket; without one they are kept on local disk.
+# Railway buckets are private, so images are served at {BASE_URL}/media/<name>, which
+# redirects to a short-lived signed link (see shereheapi/media.py).
+MEDIA_ROOT = BASE_DIR / "media"
+MAX_IMAGE_UPLOAD_MB = config("MAX_IMAGE_UPLOAD_MB", default=5, cast=int)
+BUCKET = config("BUCKET", default="")
+if BUCKET:
+    STORAGES["default"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": BUCKET,
+            "endpoint_url": config("ENDPOINT", default="") or None,
+            "region_name": config("REGION", default="auto"),
+            "access_key": config("ACCESS_KEY_ID", default=""),
+            "secret_key": config("SECRET_ACCESS_KEY", default=""),
+            "addressing_style": config("BUCKET_ADDRESSING_STYLE", default="virtual"),
+            "signature_version": "s3v4",
+            "default_acl": None,
+            "file_overwrite": False,
+            "querystring_auth": True,
+            "querystring_expire": 3600,
+        },
+    }
+
+# Only used to move images that were uploaded to Cloudinary before Dec 2026 into storage
+# (worker job "media"). Remove once the worker reports nothing left to move.
+CLOUDINARY_NAME = config("CLOUDINARY_NAME", default="")
 
 # Safaricom Mpesa Daraja API
 MPESA_CONSUMER_KEY = config("MPESA_CONSUMER_KEY", default="")
@@ -298,17 +320,17 @@ MARKETING_AGENCY_API_KEY = config("MARKETING_AGENCY_API_KEY", default="")  # ljk
 # Approved WhatsApp Utility template for ticket confirmations. Empty = tickets go by
 # email only (free-text WhatsApp is rejected by Meta outside a 24h session).
 LJK_TICKET_TEMPLATE_NAME = config("LJK_TICKET_TEMPLATE_NAME", default="")
-LJK_TICKET_TEMPLATE_LANGUAGE = config("LJK_TICKET_TEMPLATE_LANGUAGE", default="en")
+LJK_TICKET_TEMPLATE_LANGUAGE = config("LJK_TICKET_TEMPLATE_LANGUAGE", default="en_US")
 # Approved WhatsApp Authentication template for payout-number codes.
 LJK_OTP_TEMPLATE_NAME = config("LJK_OTP_TEMPLATE_NAME", default="")
-LJK_OTP_TEMPLATE_LANGUAGE = config("LJK_OTP_TEMPLATE_LANGUAGE", default="en")
+LJK_OTP_TEMPLATE_LANGUAGE = config("LJK_OTP_TEMPLATE_LANGUAGE", default="en_US")
 LJK_TIMEOUT_SECONDS = config("LJK_TIMEOUT_SECONDS", default=10, cast=int)
 # Optional Utility templates. Empty = that message goes by email only.
 # Reminder body: {{1}} name, {{2}} event, {{3}} date and time, {{4}} venue, {{5}} ticket link
 LJK_REMINDER_TEMPLATE_NAME = config("LJK_REMINDER_TEMPLATE_NAME", default="")
 # Waitlist body: {{1}} name, {{2}} event, {{3}} link to buy
 LJK_WAITLIST_TEMPLATE_NAME = config("LJK_WAITLIST_TEMPLATE_NAME", default="")
-LJK_EXTRA_TEMPLATE_LANGUAGE = config("LJK_EXTRA_TEMPLATE_LANGUAGE", default="en")
+LJK_EXTRA_TEMPLATE_LANGUAGE = config("LJK_EXTRA_TEMPLATE_LANGUAGE", default="en_US")
 
 # Payouts: organizers can request one any time, and the worker also creates one
 # automatically every Friday (after noon, Nairobi time) and whenever an event's

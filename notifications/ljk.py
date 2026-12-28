@@ -132,3 +132,36 @@ def send_whatsapp_code(
         "sms_fallback": False,
     }
     return _post("/api/v1/integrations/dispatch/otp/", payload, idempotency_key or reference_id)
+
+
+def message_status(reference_id: str) -> dict:
+    """
+    What LJK knows about a message we sent (queued, sent, delivered, read or failed, and
+    Meta's reason when it failed). Returns {"error": ...} when it can't be read.
+    """
+    if not is_configured():
+        return {"error": "LJK API key or URL is not configured."}
+    url = settings.MARKETING_AGENCY_API_URL.rstrip("/") + f"/api/v1/integrations/dispatch/status/{reference_id}/"
+    try:
+        resp = requests.get(
+            url,
+            headers={"X-API-Key": settings.MARKETING_AGENCY_API_KEY},
+            timeout=getattr(settings, "LJK_TIMEOUT_SECONDS", 10),
+        )
+    except requests.RequestException as exc:
+        return {"error": f"Network error: {exc}"}
+    try:
+        body = resp.json()
+    except ValueError:
+        body = {}
+    if resp.status_code == 404:
+        return {"error": "LJK has no message for this booking (it was never accepted)."}
+    if resp.status_code != 200:
+        return {"error": body.get("error") or body.get("detail") or f"HTTP {resp.status_code}"}
+    return {
+        "status": body.get("status"),
+        "failure_reason": body.get("failure_reason") or "",
+        "delivered_at": body.get("delivered_at"),
+        "read_at": body.get("read_at"),
+        "created_at": body.get("created_at"),
+    }

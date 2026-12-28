@@ -35,6 +35,7 @@ from events.models import (
     WaitlistEntry,
 )
 from notifications.phone import normalize_phone_e164
+from shereheapi.media import media_url
 
 
 def _owned_event(request, event_code):
@@ -156,7 +157,7 @@ class PublicOrganizerView(APIView):
                 "venue": e.venue,
                 "town": e.town,
                 "category": e.category,
-                "image": e.image.url if e.image else None,
+                "image": media_url(e.image),
                 "is_closed": e.is_closed,
                 "lowest_price": float(min(prices)) if prices else None,
             }
@@ -166,8 +167,8 @@ class PublicOrganizerView(APIView):
                 "company_code": company.company_code,
                 "name": company.name,
                 "description": company.description,
-                "logo": company.logo.url if company.logo else None,
-                "banner": company.banner.url if company.banner else None,
+                "logo": media_url(company.logo),
+                "banner": media_url(company.banner),
                 "city": company.city,
                 "website": company.website,
                 "upcoming": [card(e) for e in upcoming],

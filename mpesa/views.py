@@ -82,7 +82,7 @@ class MpesaPaymentCreateView(APIView):
             )
 
         if not daraja.credentials_configured():
-            logger.error("M-Pesa credentials not configured")
+            logger.error("M-Pesa is off: set %s on the API service", ", ".join(daraja.missing_settings()))
             return Response(
                 {"error": "Payments are temporarily unavailable. Please try again later."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
