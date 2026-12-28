@@ -13,6 +13,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 
 from events.models import Event, PayoutRequest
+from events.fees import fee_percent_for
 from bookings.models import Booking
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,11 @@ def calculate_event_settlement(event):
     total_tickets_sold = totals["tickets"] or 0
     gross_sales = totals["gross"] or Decimal("0.00")
 
-    platform_fee_percent = Decimal(str(event.platform_fee_percent or 3.50))
+    platform_fee_percent = (
+        Decimal(str(event.platform_fee_percent))
+        if event.platform_fee_percent is not None
+        else fee_percent_for(event.manager)
+    )
     platform_fee_amount = (gross_sales * platform_fee_percent) / Decimal("100.00")
     net_event_revenue = gross_sales - platform_fee_amount
 
