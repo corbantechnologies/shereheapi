@@ -128,52 +128,46 @@ class DeliveryTests(TestCase):
 
     @mock.patch("bookings.utils.send_booking_confirmation_email", return_value={"id": "e"})
     @mock.patch("notifications.ljk.requests.post")
-    def test_whatsapp_asks_ljk_for_sms_fallback(self, post, _email):
+    def test_no_sms_when_whatsapp_fails_email_is_the_backup(self, post, email):
         from notifications.service import process_delivery, queue_ticket_delivery
 
-        post.return_value = self._resp(201, {"success": True, "message_id": "LJK1"})
-        with mock.patch("notifications.service.transaction.on_commit", lambda fn: None):
-            d = queue_ticket_delivery(self.booking)
-        process_delivery(d.pk)
-        body = post.call_args.kwargs["json"]
-        self.assertTrue(body["sms_fallback"])
-        self.assertIn("/tickets", body["fallback_text"])
-        self.assertLessEqual(len(body["fallback_text"]), 200)
-
-    @mock.patch("bookings.utils.send_booking_confirmation_email", return_value={"id": "e"})
-    @mock.patch("notifications.ljk.requests.post")
-    def test_no_second_sms_when_ljk_already_fell_back(self, post, _email):
-        from notifications.service import process_delivery, queue_ticket_delivery
-
-        post.return_value = self._resp(
-            502,
-            {
-                "success": False,
-                "error": "131026 not on WhatsApp",
-                "sms_fallback": {"message_id": "SMS1", "status": "SENT"},
-            },
-        )
+        post.return_value = self._resp(502, {"success": False, "error": "131026 not on WhatsApp"})
         with mock.patch("notifications.service.transaction.on_commit", lambda fn: None):
             d = queue_ticket_delivery(self.booking)
         d = process_delivery(d.pk)
-        self.assertEqual(post.call_count, 1)
+        self.assertEqual(post.call_count, 1)  # WhatsApp only, never SMS
+        self.assertFalse(post.call_args.kwargs["json"]["sms_fallback"])
         self.assertEqual(d.whatsapp_status, "FAILED")
-        self.assertEqual(d.sms_status, "SENT")
+        self.assertEqual(d.sms_status, "SKIPPED")
+        self.assertEqual(d.email_status, "SENT")
         self.assertEqual(d.status, "SENT")
+        email.assert_called_once()
 
     @mock.patch("bookings.utils.send_booking_confirmation_email", return_value=None)
     @mock.patch("notifications.ljk.requests.post")
-    def test_falls_back_to_sms_then_retries(self, post, _email):
+    def test_retries_when_whatsapp_and_email_both_fail(self, post, _email):
         from notifications.service import process_delivery, queue_ticket_delivery
 
-        post.side_effect = [
-            self._resp(502, {"success": False, "error": "template rejected"}),
-            self._resp(502, {"success": False, "error": "gateway down"}),
-        ]
+        post.return_value = self._resp(502, {"success": False, "error": "gateway down"})
         with mock.patch("notifications.service.transaction.on_commit", lambda fn: None):
             d = queue_ticket_delivery(self.booking)
         d = process_delivery(d.pk)
         self.assertEqual(d.status, "PENDING")  # will be retried by the worker
-        self.assertEqual(d.sms_status, "FAILED")
+        self.assertEqual(d.sms_status, "SKIPPED")
         self.assertIsNotNone(d.next_attempt_at)
-        self.assertEqual(post.call_args_list[1].kwargs["json"]["channel"], "SMS")
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(post.call_args.kwargs["json"]["channel"], "WHATSAPP")
+
+    @mock.patch("bookings.utils.send_booking_confirmation_email", return_value=None)
+    @mock.patch("notifications.ljk.requests.post")
+    def test_gives_up_when_template_rejected_and_no_email(self, post, _email):
+        from notifications.service import process_delivery, queue_ticket_delivery
+
+        self.booking.email = ""
+        self.booking.save(update_fields=["email"])
+        post.return_value = self._resp(400, {"success": False, "error": "template not found"})
+        with mock.patch("notifications.service.transaction.on_commit", lambda fn: None):
+            d = queue_ticket_delivery(self.booking)
+        d = process_delivery(d.pk)
+        self.assertEqual(d.status, "FAILED")
+        self.assertEqual(d.email_status, "SKIPPED")

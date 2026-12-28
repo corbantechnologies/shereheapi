@@ -82,7 +82,7 @@ class User(
         help_text="Approved by an admin to publish events and receive payouts.",
     )
 
-    # Payout phone, confirmed by an SMS code before it can receive payouts
+    # Payout phone, confirmed by a WhatsApp code before it can receive payouts
     payout_phone = models.CharField(max_length=20, blank=True, null=True)
     payout_phone_verified_at = models.DateTimeField(blank=True, null=True)
     payout_phone_pending = models.CharField(max_length=20, blank=True, null=True)

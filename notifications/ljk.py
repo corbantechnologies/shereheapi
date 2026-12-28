@@ -1,21 +1,22 @@
 """
 Client for the LJK Marketing Agency developer API, which Sherehe uses to send WhatsApp
-and SMS messages from LJK's own platform.
+messages from LJK's own platform. Sherehe sends no SMS: when WhatsApp fails, the buyer's
+email (Resend) is the backup.
 
 Contract (LJK `integrations` app):
     POST {MARKETING_AGENCY_API_URL}/api/v1/integrations/dispatch/single/
     Headers: X-API-Key: ljk_live_... (or ljk_test_... for the sandbox)
              Idempotency-Key: <unique per attempt> (LJK replays the first result for a key,
              failures included, so each retry attempt uses a new key)
-    Body:    channel ("SMS" | "WHATSAPP"), recipient, message, reference_id,
-             template_name, language_code, template_variables [..], sender_id,
-             respect_opt_out (false for transactional messages such as tickets/OTPs),
-             sms_fallback + fallback_text (WhatsApp only: LJK sends the text by SMS if
-             the WhatsApp message fails, also when Meta reports the failure later)
+    Body:    channel "WHATSAPP", recipient, reference_id, template_name, language_code,
+             template_variables [..], sms_fallback false,
+             respect_opt_out (false for transactional messages such as tickets)
     201 -> {"success": true, "status": ..., "message_id": ...}
-    A failed WhatsApp send that LJK already covered by SMS carries
-    "sms_fallback": {"message_id": ..., "status": ...}.
     4xx/502 -> {"success": false, "error"/"detail": ...}
+
+    POST {MARKETING_AGENCY_API_URL}/api/v1/integrations/dispatch/otp/
+    Body:    recipient, template_name (approved Authentication template), language_code,
+             code, reference_id, sms_fallback false
 """
 
 import logging
@@ -34,8 +35,6 @@ class SendResult:
     provider_reference: str = ""
     status_code: int = 0
     retryable: bool = True
-    # WhatsApp only: LJK sent the fallback SMS itself (status of that SMS, or "").
-    sms_fallback_status: str = ""
 
 
 def is_configured() -> bool:
@@ -44,51 +43,15 @@ def is_configured() -> bool:
     )
 
 
-def send_message(
-    *,
-    channel: str,
-    recipient: str,
-    reference_id: str,
-    message: str = "",
-    template_name: str = "",
-    language_code: str = "",
-    template_variables=None,
-    idempotency_key: str = "",
-    fallback_text: str = "",
-) -> SendResult:
+def _post(path: str, payload: dict, idempotency_key: str) -> SendResult:
     if not is_configured():
         return SendResult(False, "LJK API key or URL is not configured.", retryable=False)
 
-    url = settings.MARKETING_AGENCY_API_URL.rstrip("/") + "/api/v1/integrations/dispatch/single/"
-    payload = {
-        "channel": channel,
-        "recipient": recipient,
-        "reference_id": reference_id[:100],
-        # Ticket confirmations and OTPs are transactional, so they ignore STOP opt-outs.
-        "respect_opt_out": False,
-    }
-    if template_name:
-        payload["template_name"] = template_name
-        payload["language_code"] = language_code or ""
-        payload["template_variables"] = [str(v) for v in (template_variables or [])]
-    else:
-        payload["message"] = message
-    sender_id = getattr(settings, "LJK_SMS_SENDER_ID", "")
-    if channel == "SMS" and sender_id:
-        payload["sender_id"] = sender_id
-    if channel == "WHATSAPP":
-        # LJK falls back to SMS itself when given a text, including failures that Meta
-        # reports minutes later (number not on WhatsApp), which Sherehe never sees.
-        payload["sms_fallback"] = bool(fallback_text)
-        if fallback_text:
-            payload["fallback_text"] = fallback_text
-            if sender_id:
-                payload["fallback_sender_id"] = sender_id
-
+    url = settings.MARKETING_AGENCY_API_URL.rstrip("/") + path
     headers = {
         "Content-Type": "application/json",
         "X-API-Key": settings.MARKETING_AGENCY_API_KEY,
-        "Idempotency-Key": (idempotency_key or reference_id)[:128],
+        "Idempotency-Key": idempotency_key[:128],
     }
     try:
         resp = requests.post(
@@ -98,7 +61,7 @@ def send_message(
             timeout=getattr(settings, "LJK_TIMEOUT_SECONDS", 10),
         )
     except requests.RequestException as exc:
-        logger.warning("[LJK] %s to %s failed: %s", channel, recipient[-4:], exc)
+        logger.warning("[LJK] %s to %s failed: %s", path, str(payload.get("recipient", ""))[-4:], exc)
         return SendResult(False, f"Network error: {exc}")
 
     try:
@@ -125,12 +88,47 @@ def send_message(
     # Most 4xx errors (bad template, bad key) won't fix themselves. 402 (no credit) and
     # 429 (rate limit) can, once the wallet is topped up or the limit resets.
     retryable = resp.status_code >= 500 or resp.status_code in (402, 429)
-    fallback = body.get("sms_fallback") if isinstance(body.get("sms_fallback"), dict) else {}
-    logger.warning("[LJK] %s send failed (%s): %s", channel, resp.status_code, error)
-    return SendResult(
-        False,
-        str(error),
-        status_code=resp.status_code,
-        retryable=retryable,
-        sms_fallback_status=str(fallback.get("status") or ""),
-    )
+    logger.warning("[LJK] %s failed (%s): %s", path, resp.status_code, error)
+    return SendResult(False, str(error), status_code=resp.status_code, retryable=retryable)
+
+
+def send_whatsapp_template(
+    *,
+    recipient: str,
+    reference_id: str,
+    template_name: str,
+    language_code: str = "",
+    template_variables=None,
+    idempotency_key: str = "",
+) -> SendResult:
+    payload = {
+        "channel": "WHATSAPP",
+        "recipient": recipient,
+        "reference_id": reference_id[:100],
+        "template_name": template_name,
+        "language_code": language_code or "",
+        "template_variables": [str(v) for v in (template_variables or [])],
+        # No SMS: if WhatsApp fails, Sherehe's own email is the backup.
+        "sms_fallback": False,
+        # Tickets are transactional, so they ignore STOP opt-outs.
+        "respect_opt_out": False,
+    }
+    return _post("/api/v1/integrations/dispatch/single/", payload, idempotency_key or reference_id)
+
+
+def send_whatsapp_code(
+    *, recipient: str, code: str, reference_id: str, idempotency_key: str = ""
+) -> SendResult:
+    """One-time code through an approved WhatsApp Authentication template."""
+    template = getattr(settings, "LJK_OTP_TEMPLATE_NAME", "")
+    if not template:
+        return SendResult(False, "LJK_OTP_TEMPLATE_NAME is not set.", retryable=False)
+    payload = {
+        "recipient": recipient,
+        "template_name": template,
+        "language_code": getattr(settings, "LJK_OTP_TEMPLATE_LANGUAGE", "") or "",
+        "code": code,
+        "reference_id": reference_id[:100],
+        "sms_fallback": False,
+    }
+    return _post("/api/v1/integrations/dispatch/otp/", payload, idempotency_key or reference_id)

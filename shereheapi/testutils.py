@@ -20,6 +20,7 @@ TEST_SETTINGS = dict(
     MARKETING_AGENCY_API_URL="https://ljk.test",
     MARKETING_AGENCY_API_KEY="ljk_test_abc",
     LJK_TICKET_TEMPLATE_NAME="sherehe_ticket_confirmed",
+    LJK_OTP_TEMPLATE_NAME="sherehe_payout_code",
     RESEND_API_KEY="",
     REST_FRAMEWORK={
         "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],

@@ -23,8 +23,10 @@ See `shereheapi/.env.example` for the full list. These ones matter:
 | `PAYMENT_TIMEOUT_MINUTES` | Default 15. How long an unpaid booking holds its seats. |
 | `REQUIRE_ORGANIZER_APPROVAL` | Default True. New organizers can't publish events or request payouts until an admin ticks **Is verified organizer** in Django admin (Users). |
 | `MARKETING_AGENCY_API_URL`, `MARKETING_AGENCY_API_KEY` | The LJK developer API and a Sherehe API key created in the LJK portal (`ljk_live_...`). The Sherehe business on LJK needs API access and credits. |
-| `LJK_TICKET_TEMPLATE_NAME`, `LJK_TICKET_TEMPLATE_LANGUAGE` | The approved WhatsApp template for tickets (see section 3). If empty, tickets go by SMS (and email) only. |
-| `LJK_SMS_SENDER_ID` | Optional approved sender ID on the LJK business. |
+| `LJK_TICKET_TEMPLATE_NAME`, `LJK_TICKET_TEMPLATE_LANGUAGE` | The approved WhatsApp template for tickets (see section 3). If empty, tickets go by email only. |
+| `LJK_OTP_TEMPLATE_NAME`, `LJK_OTP_TEMPLATE_LANGUAGE` | The approved WhatsApp Authentication template for payout-number codes (see section 3). Without it organizers can't confirm a payout number. |
+
+Sherehe sends no SMS. Tickets go by WhatsApp, with the buyer's email (Resend) as the backup.
 
 ## 2. Processes (Railway)
 
@@ -54,7 +56,9 @@ Show it at the gate. Enjoy the event!
 
 Sherehe sends: name, "2 x Regular", event name, date, venue, ticket link. Meta refuses a body that starts or ends with a variable, so keep text after `{{6}}`. Add the footer "Sherehe Tickets" if you like.
 
-If the WhatsApp message fails (wrong variable count, the number isn't on WhatsApp, Meta rejects it later), LJK sends the ticket link by SMS instead, so the buyer gets exactly one message on their phone. This needs LJK with the `sms_fallback` reply field (marketingagencyapi, Dec 2026).
+If the buyer gave an email address, the ticket email (with the QR codes) always goes too. That is the backup when the WhatsApp fails, including when Meta fails it minutes later (for example a number that isn't on WhatsApp), which Sherehe doesn't hear about. A buyer with no email whose WhatsApp fails can still open their tickets on the booking page after payment.
+
+Also create an **Authentication** template, for example `sherehe_payout_code`, for payout-number codes. Meta writes the body itself ("{{1}} is your verification code..."); add the "Copy code" button. Payout codes go by WhatsApp only, never by email, because the code has to prove the organizer holds that phone number.
 
 ## 4. What the migrations do to existing data
 
@@ -69,7 +73,7 @@ If the WhatsApp message fails (wrong variable count, the number isn't on WhatsAp
 - **Prices:** a booking's price is fixed when it is made. FIXED coupons now take the amount off **each ticket** (as the coupon check already showed buyers). A price can't go below 0. A 0-shilling booking is confirmed without M-Pesa.
 - **Payment retries:** a failed or cancelled STK push can be retried from the same booking page while the 15-minute hold lasts.
 - **Late or unusual payments:** if a payment arrives after the hold expired and the event sold out, or the amount paid is lower than charged, the booking is flagged **requires review** (filter in Django admin; the count shows on the admin dashboard). No tickets are issued, and the buyer needs a refund or a manual decision.
-- **Payouts:** organizers must confirm their M-Pesa payout number with an SMS code (sent through LJK). Payouts always go to that number. Allowed status changes are PENDING to APPROVED or REJECTED, then APPROVED to DISBURSED (which needs the M-Pesa code).
+- **Payouts:** organizers must confirm their M-Pesa payout number with a code sent to it by WhatsApp (through LJK), so the number must be on WhatsApp. Payouts always go to that number. Allowed status changes are PENDING to APPROVED or REJECTED, then APPROVED to DISBURSED (which needs the M-Pesa code).
 - **Gate:** the PIN is sent in the `X-Gate-Passcode` header. `?pin=` links no longer unlock the gate. 10 wrong PINs from one IP lock it out for 15 minutes. Gate staff no longer see the PIN or M-Pesa receipts.
 - **Coupons** are private to the organizer. Buyers only check a code through `/api/v1/coupons/validate/`.
 - **Marketing leads** are only saved when the buyer ticks the new opt-in box.
