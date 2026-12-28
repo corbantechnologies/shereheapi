@@ -30,7 +30,7 @@ class Command(BaseCommand):
         from events.payout_runs import create_automatic_payouts
         from notifications.extra import notify_waitlists, send_day_before_reminders
         from notifications.service import process_due_deliveries
-        from shereheapi.media import move_cloudinary_images
+        from shereheapi.media import move_cloudinary_images, recover_missing_images
 
         for name, job in (
             ("reconcile", reconcile_pending_payments),
@@ -40,6 +40,7 @@ class Command(BaseCommand):
             ("reminders", send_day_before_reminders),
             ("payouts", create_automatic_payouts),
             ("media", move_cloudinary_images),
+            ("media-recover", recover_missing_images),
         ):
             try:
                 result = job()

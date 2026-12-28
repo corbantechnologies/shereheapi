@@ -267,7 +267,7 @@ class PlatformAdminStatsView(APIView):
         totals = completed_bookings.aggregate(
             tickets=Sum("quantity"),
             gross=Sum("amount"),
-            # Each event's own fee rate, not a flat 3.5%.
+            # Each event's own fee rate (10%, or 5% for premium organizers).
             fees=Sum(
                 ExpressionWrapper(
                     F("amount") * F("ticket_type__event__platform_fee_percent") / 100,
@@ -414,6 +414,11 @@ def _setup_warnings():
         warnings.append(
             "M-Pesa payments are off: buyers see \"Payments are temporarily unavailable\". "
             f"Set {', '.join(missing)} on the API service in Railway."
+        )
+    if not conf.BUCKET and conf.CLOUDINARY_NAME:
+        warnings.append(
+            "Old Cloudinary images are waiting for a storage bucket: they keep showing from Cloudinary and are "
+            "copied over once the bucket variables are set. Keep CLOUDINARY_NAME until then."
         )
     if not conf.BUCKET:
         warnings.append(
