@@ -267,15 +267,17 @@ SITE_URL = config("SITE_URL", default="http://localhost:3000")
 SUPPORT_EMAIL = config("SUPPORT_EMAIL", default="support@sherehe.co.ke")
 SUPPORT_PHONE = config("SUPPORT_PHONE", default="+254700000000")
 
-# LJK Marketing Agency developer API (ticket delivery by WhatsApp/SMS, payout OTPs)
+# LJK Marketing Agency developer API (WhatsApp only: ticket delivery and payout codes).
+# Sherehe sends no SMS; the buyer's email (Resend) is the backup for tickets.
 MARKETING_AGENCY_API_URL = config("MARKETING_AGENCY_API_URL", default="http://localhost:8001")
 MARKETING_AGENCY_API_KEY = config("MARKETING_AGENCY_API_KEY", default="")  # ljk_live_... or ljk_test_...
-# Approved WhatsApp template used for ticket confirmations. Leave empty to skip WhatsApp
-# and send SMS only (free-text WhatsApp is rejected by Meta outside a 24h session).
+# Approved WhatsApp Utility template for ticket confirmations. Empty = tickets go by
+# email only (free-text WhatsApp is rejected by Meta outside a 24h session).
 LJK_TICKET_TEMPLATE_NAME = config("LJK_TICKET_TEMPLATE_NAME", default="")
 LJK_TICKET_TEMPLATE_LANGUAGE = config("LJK_TICKET_TEMPLATE_LANGUAGE", default="en")
-# Optional approved SMS sender ID registered on the LJK business. Empty = LJK default.
-LJK_SMS_SENDER_ID = config("LJK_SMS_SENDER_ID", default="")
+# Approved WhatsApp Authentication template for payout-number codes.
+LJK_OTP_TEMPLATE_NAME = config("LJK_OTP_TEMPLATE_NAME", default="")
+LJK_OTP_TEMPLATE_LANGUAGE = config("LJK_OTP_TEMPLATE_LANGUAGE", default="en")
 LJK_TIMEOUT_SECONDS = config("LJK_TIMEOUT_SECONDS", default=10, cast=int)
 
 # Ticket deliveries that fail are retried by `python manage.py run_worker` up to this many times.

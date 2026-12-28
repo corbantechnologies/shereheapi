@@ -77,14 +77,14 @@ class AccountSecurityTests(TestCase):
 
 @test_settings
 class PayoutPhoneTests(TestCase):
-    @mock.patch("notifications.service.ljk.send_message")
+    @mock.patch("notifications.service.ljk.send_whatsapp_code")
     def test_payout_phone_otp_flow(self, send):
         from notifications.ljk import SendResult
 
         sent = {}
 
         def capture(**kw):
-            sent["message"] = kw["message"]
+            sent["message"] = kw["code"]
             return SendResult(True)
 
         send.side_effect = capture

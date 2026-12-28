@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 class Command(BaseCommand):
     help = (
-        "Background worker: sends and retries ticket deliveries (WhatsApp/SMS via LJK, "
+        "Background worker: sends and retries ticket deliveries (WhatsApp via LJK, "
         "email via Resend), confirms M-Pesa payments that missed their callback (STK Query), "
         "and expires unpaid seat holds. Run once from cron, or with --loop as a worker process."
     )

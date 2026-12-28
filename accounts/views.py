@@ -155,7 +155,7 @@ PAYOUT_OTP_MAX_ATTEMPTS = 5
 
 class PayoutPhoneRequestCodeView(APIView):
     """
-    Send a 6-digit code to a new payout number.
+    Send a 6-digit code to a new payout number by WhatsApp.
     Endpoint: POST /api/v1/auth/payout-phone/request/ {"phone_number": "07..."}
     """
 
@@ -168,7 +168,7 @@ class PayoutPhoneRequestCodeView(APIView):
         from django.contrib.auth.hashers import make_password
         from django.utils import timezone
         from notifications.phone import is_kenyan_mobile, normalize_phone_e164
-        from notifications.service import send_otp_sms
+        from notifications.service import send_payout_code
 
         user = request.user
         if not (user.is_event_manager or user.is_superuser):
@@ -191,10 +191,13 @@ class PayoutPhoneRequestCodeView(APIView):
                 "payout_otp_attempts",
             ]
         )
-        result = send_otp_sms(phone, code, f"{user.pk}-{int(user.payout_otp_created_at.timestamp())}")
+        result = send_payout_code(phone, code, f"{user.pk}-{int(user.payout_otp_created_at.timestamp())}")
         if not result.ok:
             return Response(
-                {"error": "We couldn't send the code by SMS. Please try again shortly."},
+                {
+                    "error": "We couldn't send the code by WhatsApp. Make sure this number "
+                    "is on WhatsApp, then try again."
+                },
                 status=502,
             )
         return Response({"message": f"Code sent to {phone[:6]}***{phone[-3:]}."}, status=200)

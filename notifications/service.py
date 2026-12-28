@@ -1,6 +1,7 @@
 """
-Ticket delivery: WhatsApp (approved template) -> SMS -> email, all through LJK
-except email (Resend). Every booking gets one TicketDelivery outbox row.
+Ticket delivery: WhatsApp (approved template, through LJK) with the buyer's email
+(Resend) as the backup. Sherehe sends no SMS. Every booking gets one TicketDelivery
+outbox row.
 """
 
 import logging
@@ -86,68 +87,43 @@ def _attempt(delivery):
     tier = booking.ticket_type.name
     date_str = event.start_date.strftime("%a %d %b %Y") if event.start_date else "See ticket"
     venue = event.venue or "See ticket"
+    delivery.sms_status = "SKIPPED"  # Sherehe sends no SMS
 
-    phone_sent = delivery.whatsapp_status == "SENT" or delivery.sms_status == "SENT"
-    # Kept short: one SMS is 160 characters, and the link alone takes about 70.
-    sms = f"{booking.name}, your {booking.quantity} x {tier} ticket(s) for {event.name}, {date_str}: {url}"
+    wa_sent = delivery.whatsapp_status == "SENT"
     retryable = False
 
-    # 1. WhatsApp through an approved template. Meta rejects business-initiated
-    #    free text, so without a template we go straight to SMS.
+    # 1. WhatsApp through an approved template (Meta rejects business-initiated free text).
     template = getattr(settings, "LJK_TICKET_TEMPLATE_NAME", "")
-    if phone and not phone_sent:
-        if template:
-            res = ljk.send_message(
-                channel="WHATSAPP",
-                recipient=phone,
-                reference_id=f"TKT-WA-{booking.reference}",
-                idempotency_key=f"sherehe-TKT-WA-{booking.reference}-{attempt}",
-                template_name=template,
-                language_code=getattr(settings, "LJK_TICKET_TEMPLATE_LANGUAGE", ""),
-                # Template body: {{1}} name, {{2}} quantity x tier, {{3}} event,
-                # {{4}} date, {{5}} venue, {{6}} ticket link
-                template_variables=[
-                    booking.name,
-                    f"{booking.quantity} x {tier}",
-                    event.name,
-                    date_str,
-                    venue,
-                    url,
-                ],
-                # LJK sends this by SMS if the WhatsApp message fails, now or later.
-                fallback_text=sms,
-            )
-            delivery.whatsapp_status = "SENT" if res.ok else "FAILED"
-            if res.ok:
-                phone_sent = True
-            else:
-                errors.append(f"WhatsApp: {res.error}")
-                if res.sms_fallback_status and res.sms_fallback_status != "FAILED":
-                    # LJK already sent the SMS; don't send a second one.
-                    delivery.sms_status = "SENT"
-                    phone_sent = True
-                else:
-                    retryable = retryable or res.retryable
-        else:
-            delivery.whatsapp_status = "SKIPPED"
-
-    # 2. SMS fallback
-    if phone and not phone_sent:
-        res = ljk.send_message(
-            channel="SMS",
+    if phone and template and not wa_sent:
+        res = ljk.send_whatsapp_template(
             recipient=phone,
-            reference_id=f"TKT-SMS-{booking.reference}",
-            idempotency_key=f"sherehe-TKT-SMS-{booking.reference}-{attempt}",
-            message=sms,
+            reference_id=f"TKT-WA-{booking.reference}",
+            idempotency_key=f"sherehe-TKT-WA-{booking.reference}-{attempt}",
+            template_name=template,
+            language_code=getattr(settings, "LJK_TICKET_TEMPLATE_LANGUAGE", ""),
+            # Template body: {{1}} name, {{2}} quantity x tier, {{3}} event,
+            # {{4}} date, {{5}} venue, {{6}} ticket link
+            template_variables=[
+                booking.name,
+                f"{booking.quantity} x {tier}",
+                event.name,
+                date_str,
+                venue,
+                url,
+            ],
         )
-        delivery.sms_status = "SENT" if res.ok else "FAILED"
+        delivery.whatsapp_status = "SENT" if res.ok else "FAILED"
         if res.ok:
-            phone_sent = True
+            wa_sent = True
         else:
-            errors.append(f"SMS: {res.error}")
-            retryable = retryable or res.retryable
+            errors.append(f"WhatsApp: {res.error}")
+            retryable = res.retryable
+    elif not wa_sent:
+        delivery.whatsapp_status = "SKIPPED"
 
-    # 3. Email (always when the buyer gave one; it carries the QR codes)
+    # 2. Email, the backup. Sent whenever the buyer gave an address: it carries the QR
+    #    codes, and it also covers a WhatsApp that Meta fails minutes after accepting it
+    #    (for example a number that isn't on WhatsApp), which Sherehe never hears about.
     email_sent = delivery.email_status == "SENT"
     if booking.email and not email_sent:
         from bookings.utils import send_booking_confirmation_email
@@ -163,37 +139,37 @@ def _attempt(delivery):
 
     delivery.last_error = "\n".join(errors)
     max_attempts = int(getattr(settings, "NOTIFICATION_MAX_ATTEMPTS", 5))
-    if phone_sent or (not phone and email_sent):
-        # The buyer has their tickets on their phone (or by email if no phone).
-        # A failed complementary email is retried while attempts remain.
-        if booking.email and not email_sent and attempt < max_attempts:
-            delivery.next_attempt_at = timezone.now() + _backoff(attempt)
-        else:
-            delivery.status = "SENT"
-            delivery.sent_at = timezone.now()
-            delivery.next_attempt_at = None
-    elif email_sent and not retryable:
-        # Phone channels failed for good (e.g. template rejected); email got through.
+    email_owed = bool(booking.email) and not email_sent
+    wa_owed = bool(phone and template) and not wa_sent and retryable
+    if (wa_sent or email_sent) and not email_owed:
+        # Delivered: WhatsApp and/or email went out, and nothing worth retrying is left.
         delivery.status = "SENT"
         delivery.sent_at = timezone.now()
         delivery.next_attempt_at = None
-    elif attempt >= max_attempts:
+    elif not (email_owed or wa_owed) and not (wa_sent or email_sent):
+        # Nothing went out and nothing can be retried (no template, bad template, no email).
         delivery.status = "FAILED"
         delivery.next_attempt_at = None
-        logger.error(
-            "[DELIVERY] Giving up on booking %s after %s attempts: %s",
-            booking.booking_code,
-            attempt,
-            delivery.last_error,
-        )
+    elif attempt >= max_attempts:
+        if wa_sent or email_sent:
+            delivery.status = "SENT"
+            delivery.sent_at = timezone.now()
+        else:
+            delivery.status = "FAILED"
+            logger.error(
+                "[DELIVERY] Giving up on booking %s after %s attempts: %s",
+                booking.booking_code,
+                attempt,
+                delivery.last_error,
+            )
+        delivery.next_attempt_at = None
     else:
         delivery.next_attempt_at = timezone.now() + _backoff(attempt)
     logger.info(
-        "[DELIVERY] booking=%s attempt=%s wa=%s sms=%s email=%s status=%s",
+        "[DELIVERY] booking=%s attempt=%s wa=%s email=%s status=%s",
         booking.booking_code,
         attempt,
         delivery.whatsapp_status,
-        delivery.sms_status,
         delivery.email_status,
         delivery.status,
     )
@@ -212,13 +188,16 @@ def process_due_deliveries(limit=50):
     return len(ids)
 
 
-def send_otp_sms(phone, code, purpose_ref):
-    """Send a one-time code by SMS through LJK. Returns SendResult."""
-    return ljk.send_message(
-        channel="SMS",
+def send_payout_code(phone, code, purpose_ref):
+    """
+    Send a payout-number code by WhatsApp through LJK. Returns SendResult.
+
+    Not by email: the code proves the organizer holds this phone number, and an email
+    address can't prove that.
+    """
+    return ljk.send_whatsapp_code(
         recipient=normalize_phone_e164(phone),
+        code=code,
         reference_id=f"OTP-{purpose_ref}",
         idempotency_key=f"sherehe-OTP-{purpose_ref}",
-        message=f"Your Sherehe payout verification code is {code}. It expires in 10 minutes. "
-        "Do not share it with anyone.",
     )

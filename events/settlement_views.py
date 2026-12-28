@@ -158,7 +158,7 @@ class EventPayoutRequestView(APIView):
                 {"error": "Your organizer account must be approved by Sherehe before you can request payouts."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        # Payouts only go to the organizer's payout number, confirmed by SMS code.
+        # Payouts only go to the organizer's payout number, confirmed by a WhatsApp code.
         payout_phone = organizer.payout_phone
         if not payout_phone or not organizer.payout_phone_verified_at:
             return Response(
