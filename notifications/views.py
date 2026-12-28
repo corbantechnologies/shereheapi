@@ -12,7 +12,7 @@ from notifications.models import TicketDelivery
 
 
 def _is_admin(request):
-    return bool(request.user and request.user.is_authenticated and request.user.is_superuser)
+    return bool(request.user and request.user.is_authenticated and (request.user.is_superuser or request.user.is_staff))
 
 
 def _forbidden():
