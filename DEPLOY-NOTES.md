@@ -26,7 +26,7 @@ See `shereheapi/.env.example` for the full list. These ones matter:
 | `LJK_TICKET_TEMPLATE_NAME`, `LJK_TICKET_TEMPLATE_LANGUAGE` | The approved WhatsApp template for tickets (see section 3). If empty, tickets go by email only. |
 | `LJK_OTP_TEMPLATE_NAME`, `LJK_OTP_TEMPLATE_LANGUAGE` | The approved WhatsApp Authentication template for payout-number codes (see section 3). Without it organizers can't confirm a payout number. |
 | `LJK_REMINDER_TEMPLATE_NAME`, `LJK_WAITLIST_TEMPLATE_NAME`, `LJK_EXTRA_TEMPLATE_LANGUAGE` | Optional templates for the day-before reminder and the "tickets are back" waitlist alert (see section 3). If empty, those go by email only. |
-| `AUTO_PAYOUTS_ENABLED`, `AUTO_PAYOUT_THRESHOLD` | Automatic payout requests (default on, KES 100,000). See section 6. |
+| `AUTO_PAYOUTS_ENABLED`, `AUTO_PAYOUT_THRESHOLD` | Automatic payout requests (default off; turn on with True. Threshold KES 100,000). See section 6. |
 | `REDIS_URL` | Optional but recommended. The Railway Redis service's URL (reference it from Redis in **both** web and worker). Rate limits, the gate wrong-PIN lock and the public events list are then shared by every process. Without it each process keeps its own memory cache. |
 | `PUBLIC_EVENTS_CACHE_SECONDS` | Default 60. How long the public events list and category/town counts can be served from cache. Editing an event or ticket type clears it at once; `0` turns it off. |
 | `WEB_CONCURRENCY`, `GUNICORN_THREADS` | Defaults 3 and 4: 3 gunicorn workers with 4 threads each, so one slow request no longer blocks everyone. Lower `WEB_CONCURRENCY` to 2 if the service runs short of memory. |

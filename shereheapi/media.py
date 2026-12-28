@@ -13,6 +13,7 @@ Images uploaded before Dec 2026 are still on Cloudinary until the worker moves t
 import logging
 import mimetypes
 import os
+import re
 
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -105,6 +106,10 @@ def move_cloudinary_images(limit=20):
 
     if not settings.CLOUDINARY_NAME:
         return None
+    if not settings.BUCKET:
+        # Without a bucket the copy would land on this container's own disk (the
+        # worker's), which the web service can't see and which is wiped on deploy.
+        return None
     moved = failed = 0
     for model, field in _image_fields():
         rows = model.objects.filter(
@@ -125,4 +130,62 @@ def move_cloudinary_images(limit=20):
                 failed += 1
     if moved or failed:
         return f"moved {moved}, failed {failed}"
+    return None
+
+
+DJANGO_SUFFIX = re.compile(r"_[A-Za-z0-9]{7}(?=\.[A-Za-z0-9]+$)")
+
+
+def recover_missing_images(limit=20):
+    """
+    Records that point at a file the bucket doesn't have (for example images an earlier
+    version copied to the worker's disk before a bucket existed): fetch the original
+    from Cloudinary again by file name and store it in the bucket. Each record is
+    checked at most once a day; found files are remembered for a week.
+    """
+    import requests
+    from django.core.cache import cache
+
+    if not (settings.BUCKET and settings.CLOUDINARY_NAME):
+        return None
+    checked = recovered = 0
+    for model, field in _image_fields():
+        rows = (
+            model.objects.exclude(**{f"{field}__isnull": True})
+            .exclude(**{field: ""})
+            .exclude(**{f"{field}__regex": r"^(image/(upload|private|authenticated)/|https?://)"})
+            .only("pk", field)
+        )
+        for obj in rows.iterator():
+            if checked >= limit:
+                break
+            name = str(getattr(obj, field).name)
+            key = f"media-check:{model.__name__}:{obj.pk}:{field}:{name}"
+            if cache.get(key):
+                continue
+            checked += 1
+            try:
+                if default_storage.exists(name):
+                    cache.set(key, "ok", 7 * 86400)
+                    continue
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[MEDIA] could not check %s: %s", name, exc)
+                continue
+            cache.set(key, "missing", 86400)
+            base = os.path.basename(name)
+            for candidate in dict.fromkeys([base, DJANGO_SUFFIX.sub("", base)]):
+                try:
+                    r = requests.get(cloudinary_url(f"image/upload/{candidate}"), timeout=20)
+                    if r.status_code != 200 or not r.content:
+                        continue
+                    getattr(obj, field).save(candidate, ContentFile(r.content), save=False)
+                    model.objects.filter(pk=obj.pk).update(**{field: getattr(obj, field).name})
+                    recovered += 1
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[MEDIA] could not recover %s from Cloudinary: %s", name, exc)
+            else:
+                logger.warning("[MEDIA] %s %s %s: file %s is missing and not on Cloudinary", model.__name__, obj.pk, field, name)
+    if recovered:
+        return f"recovered {recovered}"
     return None

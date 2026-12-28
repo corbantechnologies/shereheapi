@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from PIL import Image
 
 from company.models import Company
-from shereheapi.media import media_url, move_cloudinary_images
+from shereheapi.media import media_url, move_cloudinary_images, recover_missing_images
 from shereheapi.testutils import client_for, make_event, make_organizer, test_settings
 
 
@@ -58,7 +58,41 @@ class MediaTests(TestCase):
         r = self.c.patch(f"/api/v1/events/{event.event_code}/", {"image": upload}, format="multipart")
         self.assertEqual(r.status_code, 400)
 
-    @override_settings(CLOUDINARY_NAME="demo")
+    @override_settings(CLOUDINARY_NAME="demo", BUCKET="")
+    def test_no_move_without_a_bucket(self):
+        Company.objects.filter(pk=self.company.pk).update(logo="image/upload/v1/logo_abc.png")
+        with mock.patch("requests.get") as get:
+            self.assertIsNone(move_cloudinary_images())
+            get.assert_not_called()
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.logo.name, "image/upload/v1/logo_abc.png")
+
+    @override_settings(CLOUDINARY_NAME="demo", BUCKET="b")
+    def test_missing_files_are_fetched_again_from_cloudinary(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        # Points at a file the storage doesn't have (copied to another disk earlier).
+        Company.objects.filter(pk=self.company.pk).update(logo="company/logos/logo_abc_Ab3dE7x.png")
+        ok = mock.Mock(status_code=200, content=png_bytes())
+        missing = mock.Mock(status_code=404, content=b"")
+        with mock.patch("requests.get", side_effect=[missing, ok]) as get:
+            self.assertEqual(recover_missing_images(), "recovered 1")
+        self.assertEqual(
+            [c.args[0] for c in get.call_args_list],
+            [
+                "https://res.cloudinary.com/demo/image/upload/logo_abc_Ab3dE7x.png",
+                "https://res.cloudinary.com/demo/image/upload/logo_abc.png",
+            ],
+        )
+        self.company.refresh_from_db()
+        served = self.c.get(media_url(self.company.logo).replace("https://api.test", ""))
+        self.assertEqual(served.status_code, 200)
+        with mock.patch("requests.get") as get:
+            self.assertIsNone(recover_missing_images())
+            get.assert_not_called()
+
+    @override_settings(CLOUDINARY_NAME="demo", BUCKET="b")
     def test_old_cloudinary_images_show_then_move_into_storage(self):
         Company.objects.filter(pk=self.company.pk).update(logo="image/upload/v1/logo_abc.png")
         self.company.refresh_from_db()

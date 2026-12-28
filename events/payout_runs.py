@@ -25,7 +25,7 @@ def create_automatic_payouts(now=None):
     from events.models import Event, PayoutRequest
     from events.settlement_views import calculate_event_settlement
 
-    if not getattr(settings, "AUTO_PAYOUTS_ENABLED", True):
+    if not getattr(settings, "AUTO_PAYOUTS_ENABLED", False):
         return 0
     now = timezone.localtime(now or timezone.now())
     threshold = Decimal(str(getattr(settings, "AUTO_PAYOUT_THRESHOLD", 100000)))

@@ -415,6 +415,11 @@ def _setup_warnings():
             "M-Pesa payments are off: buyers see \"Payments are temporarily unavailable\". "
             f"Set {', '.join(missing)} on the API service in Railway."
         )
+    if not conf.BUCKET and conf.CLOUDINARY_NAME:
+        warnings.append(
+            "Old Cloudinary images are waiting for a storage bucket: they keep showing from Cloudinary and are "
+            "copied over once the bucket variables are set. Keep CLOUDINARY_NAME until then."
+        )
     if not conf.BUCKET:
         warnings.append(
             "No storage bucket: uploaded images are kept on the server's disk and are lost on each deploy. "

@@ -331,11 +331,10 @@ LJK_REMINDER_TEMPLATE_NAME = config("LJK_REMINDER_TEMPLATE_NAME", default="")
 # Waitlist body: {{1}} name, {{2}} event, {{3}} link to buy
 LJK_WAITLIST_TEMPLATE_NAME = config("LJK_WAITLIST_TEMPLATE_NAME", default="")
 LJK_EXTRA_TEMPLATE_LANGUAGE = config("LJK_EXTRA_TEMPLATE_LANGUAGE", default="en_US")
-
-# Payouts: organizers can request one any time, and the worker also creates one
-# automatically every Friday (after noon, Nairobi time) and whenever an event's
-# balance reaches AUTO_PAYOUT_THRESHOLD. Automatic ones still go to Sherehe for approval.
-AUTO_PAYOUTS_ENABLED = config("AUTO_PAYOUTS_ENABLED", default=True, cast=bool)
+# Payouts: organizers request one and Sherehe approves and sends it. Optional (off by
+# default): AUTO_PAYOUTS_ENABLED=True makes the worker also create requests every Friday
+# after noon and when an event balance reaches AUTO_PAYOUT_THRESHOLD (still approved by Sherehe).
+AUTO_PAYOUTS_ENABLED = config("AUTO_PAYOUTS_ENABLED", default=False, cast=bool)
 AUTO_PAYOUT_THRESHOLD = config("AUTO_PAYOUT_THRESHOLD", default=100000, cast=int)
 
 # Ticket deliveries that fail are retried by `python manage.py run_worker` up to this many times.

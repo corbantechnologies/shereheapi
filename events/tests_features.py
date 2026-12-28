@@ -4,7 +4,7 @@ import datetime
 from decimal import Decimal
 from unittest import mock
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from bookings.models import Booking, RefundRequest
@@ -243,6 +243,7 @@ class FeatureTests(TestCase):
         other, _ = make_organizer("x@example.com")
         self.assertEqual(client_for(other).get(f"/api/v1/events/{self.event.event_code}/report/").status_code, 404)
 
+    @override_settings(AUTO_PAYOUTS_ENABLED=True)
     def test_automatic_payouts_friday_and_threshold(self):
         from events.payout_runs import create_automatic_payouts
 
