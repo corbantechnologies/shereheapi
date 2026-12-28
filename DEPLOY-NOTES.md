@@ -30,7 +30,7 @@ Sherehe sends no SMS. Tickets go by WhatsApp, with the buyer's email (Resend) as
 
 ## 2. Processes (Railway)
 
-Railway ignores the `release:` line in the `Procfile`. Migrations run from `railway.json` instead (`preDeployCommand`), before each new version goes live.
+Migrations run every time the web service starts (`web:` line in the `Procfile`: `migrate`, then gunicorn), so a deploy never goes live on an old database. Nothing to set up in Railway. The worker doesn't migrate; it starts after web on the same database.
 
 Sherehe needs two Railway services, both deployed from this repo and sharing the same variables:
 
