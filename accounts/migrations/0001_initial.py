@@ -2,7 +2,6 @@
 
 import accounts.models
 import accounts.utils
-import cloudinary.models
 import uuid
 from django.db import migrations, models
 
@@ -29,7 +28,7 @@ class Migration(migrations.Migration):
                 ('username', models.CharField(default=accounts.utils.generate_username, editable=False, max_length=255, unique=True)),
                 ('first_name', models.CharField(max_length=255)),
                 ('last_name', models.CharField(max_length=255)),
-                ('avatar', cloudinary.models.CloudinaryField(blank=True, max_length=255, null=True, verbose_name='avatar')),
+                ('avatar', models.CharField(blank=True, max_length=255, null=True)),
                 ('phone_number', models.CharField(blank=True, max_length=255, null=True)),
                 ('country', models.CharField(max_length=255)),
                 ('is_event_manager', models.BooleanField(default=False)),

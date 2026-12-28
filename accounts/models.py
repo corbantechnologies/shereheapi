@@ -4,7 +4,6 @@ from django.contrib.auth.models import (
     PermissionsMixin,
 )
 from django.db import models
-from cloudinary.models import CloudinaryField
 
 from accounts.abstracts import TimeStampedModel, UniversalIdModel, ReferenceModel
 from accounts.utils import generate_username
@@ -58,7 +57,7 @@ class User(
     )
     first_name = models.CharField(max_length=255)
     last_name = models.CharField(max_length=255)
-    avatar = CloudinaryField("avatar", null=True, blank=True)
+    avatar = models.ImageField(upload_to="avatars/", max_length=500, null=True, blank=True)
 
     # Address
     phone_number = models.CharField(max_length=255, blank=True, null=True)

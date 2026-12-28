@@ -20,16 +20,22 @@ class DarajaError(Exception):
     pass
 
 
+REQUIRED_SETTINGS = (
+    "MPESA_CONSUMER_KEY",
+    "MPESA_CONSUMER_SECRET",
+    "MPESA_SHORTCODE",
+    "MPESA_PASSKEY",
+    "MPESA_CALLBACK_SECRET",
+)
+
+
+def missing_settings():
+    """Names of the M-Pesa variables that are empty on this server."""
+    return [name for name in REQUIRED_SETTINGS if not getattr(settings, name, "")]
+
+
 def credentials_configured():
-    return all(
-        [
-            settings.MPESA_CONSUMER_KEY,
-            settings.MPESA_CONSUMER_SECRET,
-            settings.MPESA_SHORTCODE,
-            settings.MPESA_PASSKEY,
-            settings.MPESA_CALLBACK_SECRET,
-        ]
-    )
+    return not missing_settings()
 
 
 def callback_url():

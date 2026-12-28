@@ -1,6 +1,5 @@
 from django.db import models
 from django.contrib.auth import get_user_model
-from cloudinary.models import CloudinaryField
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils.text import slugify
 
@@ -44,8 +43,8 @@ class Event(UniversalIdModel, TimeStampedModel, ReferenceModel):
         validators=[MinValueValidator(1)],
         help_text="Leave blank for unlimited capacity",
     )
-    image = CloudinaryField(
-        "event_image", help_text="Image of the event", blank=True, null=True
+    image = models.ImageField(
+        upload_to="events/", max_length=500, help_text="Image of the event", blank=True, null=True
     )
     is_published = models.BooleanField(
         default=False, help_text="Is the event published?"

@@ -1,4 +1,6 @@
 from rest_framework import serializers
+
+from shereheapi.media import MediaImageField
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
@@ -20,7 +22,7 @@ class EventSerializer(serializers.ModelSerializer):
     company = serializers.SlugRelatedField(
         queryset=Company.objects.all(), slug_field="company_code"
     )
-    image = serializers.ImageField(use_url=True, required=False, allow_null=True)
+    image = MediaImageField()
     start_date = serializers.DateField(required=True)
     end_date = serializers.DateField(required=False, allow_null=True)
     start_time = serializers.TimeField(required=False, allow_null=True)

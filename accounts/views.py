@@ -6,6 +6,8 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 
+from shereheapi.media import media_url
+
 from accounts.serializers import (
     BaseUserSerializer,
     EventManagerSerializer,
@@ -39,7 +41,7 @@ class TokenView(APIView):
                     "email": user.email,
                     "first_name": user.first_name,
                     "last_name": user.last_name,
-                    "avatar": user.avatar,
+                    "avatar": media_url(user.avatar),
                     "phone_number": user.phone_number,
                     "country": user.country,
                     "is_event_manager": user.is_event_manager,

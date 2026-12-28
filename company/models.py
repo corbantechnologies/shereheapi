@@ -1,6 +1,5 @@
 from django.db import models
 from django.contrib.auth import get_user_model
-from cloudinary.models import CloudinaryField
 
 from accounts.abstracts import UniversalIdModel, TimeStampedModel, ReferenceModel
 from company.utils import generate_company_code
@@ -31,11 +30,11 @@ class Company(UniversalIdModel, TimeStampedModel, ReferenceModel):
     description = models.TextField(
         blank=True, null=True, help_text="Description of the company"
     )
-    logo = CloudinaryField(
-        "company_logo", help_text="Logo of the company", blank=True, null=True
+    logo = models.ImageField(
+        upload_to="company/logos/", max_length=500, help_text="Logo of the company", blank=True, null=True
     )
-    banner = CloudinaryField(
-        "company_banner", help_text="Banner of the company", blank=True, null=True
+    banner = models.ImageField(
+        upload_to="company/banners/", max_length=500, help_text="Banner of the company", blank=True, null=True
     )
 
     # Address
