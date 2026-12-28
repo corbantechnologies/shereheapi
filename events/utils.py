@@ -1,9 +1,8 @@
+from django.conf import settings
 import string
-import resend
 import logging
 import secrets
 from datetime import datetime
-from django.template.loader import render_to_string
 
 logger = logging.getLogger(__name__)
 
@@ -18,29 +17,24 @@ def generate_event_code():
 
 
 def send_event_created_email(user, event):
-    """
-    Send an email to the user that their event has been created
-    Notify the user of the event code
-    """
-    try:
-        email_body = render_to_string(
-            "event_created.html",
-            {
-                "user": user,
-                "event": event,
-                "current_year": current_year,
-            },
-        )
-        params = {
-            "from": "Sherehe <noreply@sherehe.co.ke>",
-            "to": [user.email],
-            "subject": "Your Sherehe Event Has Been Created",
-            "html": email_body,
-        }
-        response = resend.Emails.send(params)
-        logger.info(f"Email sent to {user.email}: {response}")
-        return response
+    """Confirms a new (draft) event and points to the next steps."""
+    from notifications.emails import event_when, send_message
 
-    except Exception as e:
-        logger.error(f"Failed to send email to {user.email}: {str(e)}")
-        return None
+    company = getattr(event, "company", None)
+    url = settings.SITE_URL.rstrip("/")
+    if company is not None:
+        url += f"/company/{company.reference}/events/{event.event_code}"
+    response = send_message(
+        user.email,
+        f"{event.name} is saved as a draft",
+        f"{event.name} is saved",
+        [
+            "Your event is saved as a draft. Buyers can't see it yet.",
+            "Next: add at least one ticket type, check the poster, then publish. The event page lists these steps.",
+        ],
+        rows=[("Event", event.name), ("When", event_when(event)), ("Where", event.venue or "-"), ("Code", event.event_code)],
+        button_text="Open the event",
+        button_url=url,
+    )
+    logger.info("Event email to %s: %s", user.email, response)
+    return response

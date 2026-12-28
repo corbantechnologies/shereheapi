@@ -50,6 +50,25 @@ def ticket_qr_png(request, reference):
     return response
 
 
+def booking_tickets_pdf_view(request, reference):
+    """All of a paid booking's tickets as a PDF, one page each (public by booking reference)."""
+    from bookings.models import Booking
+    from tickets.pdf import booking_tickets_pdf, pdf_filename, printable_tickets
+
+    booking = (
+        Booking.objects.select_related("ticket_type__event__company")
+        .filter(reference=reference, payment_status="COMPLETED")
+        .first()
+    )
+    tickets = printable_tickets(booking) if booking else []
+    if not tickets:
+        raise Http404("No tickets for this booking")
+    response = HttpResponse(booking_tickets_pdf(booking, tickets), content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="{pdf_filename(booking)}"'
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
 class TicketTransferView(APIView):
     """
     POST /api/v1/tickets/<reference>/transfer/ {name, phone, email?}

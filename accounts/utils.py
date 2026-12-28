@@ -1,9 +1,7 @@
-import resend
 import logging
 import string
 import secrets
 from datetime import datetime
-from django.template.loader import render_to_string
 
 from django.conf import settings
 
@@ -24,62 +22,38 @@ def generate_username():
 
 
 def send_event_manager_account_created_email(user):
-    """
-    Send an email to the event manager that their account is created
-    Notify the event manager of the terms and conditions of the platform
-    """
-    current_year = datetime.now().year
+    """Welcome email for a new organizer account."""
+    from notifications.emails import send_message
 
-    try:
-        email_body = render_to_string(
-            "event_manager_account_created.html",
-            {
-                "user": user,
-                "current_year": current_year,
-                "site_url": settings.SITE_URL,
-            },
-        )
-        params = {
-            "from": "Sherehe Tickets Kenya <noreply@sherehe.co.ke>",
-            "to": [user.email],
-            "subject": "Your Sherehe Account Has Been Created",
-            "html": email_body,
-        }
-        response = resend.Emails.send(params)
-        logger.info(f"Email sent to {user.email}: {response}")
-        return response
-
-    except Exception as e:
-        logger.error(f"Failed to send email to {user.email}: {str(e)}")
-        return None
+    site = settings.SITE_URL.rstrip("/")
+    response = send_message(
+        user.email,
+        "Welcome to Sherehe",
+        f"Welcome to Sherehe, {user.first_name or 'organizer'}",
+        [
+            "Your organizer account is ready. You can now create events, sell tickets through M-Pesa and check guests in at the gate.",
+            "Start with your organization profile, then create your first event. It stays a draft until you add a ticket type and publish it.",
+        ],
+        button_text="Sign in to Sherehe",
+        button_url=f"{site}/login",
+        note=f"By using Sherehe you agree to our terms: {site}/terms-and-conditions",
+    )
+    logger.info("Welcome email to %s: %s", user.email, response)
+    return response
 
 
 def send_password_reset_email(user, code):
-    """
-    Send a password reset email to the user
-    """
-    current_year = datetime.now().year
+    """The password reset code."""
+    from notifications.emails import send_message
 
-    try:
-        email_body = render_to_string(
-            "password_reset.html",
-            {
-                "user": user,
-                "code": code,
-                "current_year": current_year,
-                "site_url": settings.SITE_URL,
-            },
-        )
-        params = {
-            "from": "Sherehe Tickets Kenya <noreply@sherehe.co.ke>",
-            "to": [user.email],
-            "subject": "Password Reset",
-            "html": email_body,
-        }
-        response = resend.Emails.send(params)
-        logger.info(f"Password reset email sent to {user.email}")
-        return response
-
-    except Exception as e:
-        logger.error(f"Failed to send password reset email to {user.email}: {str(e)}")
-        return None
+    response = send_message(
+        user.email,
+        "Your Sherehe password reset code",
+        "Reset your password",
+        [f"Hi {user.first_name or 'there'}, use this code to set a new password for your Sherehe account."],
+        code=code,
+        note="The code expires in 15 minutes. If you didn't ask for it, ignore this email; your password stays the same.",
+        preheader=f"Your reset code is {code}",
+    )
+    logger.info("Password reset email sent to %s", user.email)
+    return response

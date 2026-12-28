@@ -4,11 +4,9 @@ and refund updates. WhatsApp goes through LJK when the template is set; email (R
 is always tried when there is an address. Sherehe sends no SMS.
 """
 
-import html
 import logging
 from datetime import timedelta
 
-import resend
 from django.conf import settings
 from django.utils import timezone
 
@@ -21,31 +19,12 @@ FROM = "Sherehe Tickets Kenya <noreply@sherehe.co.ke>"
 
 
 def send_email(to, subject, heading, paragraphs, button_text="", button_url=""):
-    """A plain, branded email. Returns True if Resend accepted it."""
+    """A short branded email (notifications/templates/email). True if Resend accepted it."""
+    from notifications.emails import send_message
+
     if not to:
         return False
-    body = "".join(f'<p style="margin:0 0 12px;color:#57534e;line-height:1.5">{html.escape(p)}</p>' for p in paragraphs)
-    button = (
-        f'<p style="margin:20px 0"><a href="{html.escape(button_url)}" '
-        'style="background:#1c1917;color:#fff;padding:12px 18px;border-radius:6px;'
-        f'text-decoration:none;font-weight:600">{html.escape(button_text)}</a></p>'
-        if button_url
-        else ""
-    )
-    page = (
-        '<div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px">'
-        '<p style="font-size:22px;font-weight:700;color:#1c1917;margin:0 0 24px">sherehe<span style="color:#e8553d">.</span></p>'
-        f'<h1 style="font-size:20px;color:#1c1917;margin:0 0 12px">{html.escape(heading)}</h1>'
-        f"{body}{button}"
-        f'<p style="margin-top:32px;font-size:12px;color:#a8a29e">Questions? {html.escape(settings.SUPPORT_EMAIL)}</p>'
-        "</div>"
-    )
-    try:
-        resend.api_key = getattr(settings, "RESEND_API_KEY", "")
-        return bool(resend.Emails.send({"from": FROM, "to": [to], "subject": subject, "html": page}))
-    except Exception:
-        logger.exception("[EMAIL] %s to %s failed", subject, to)
-        return False
+    return bool(send_message(to, subject, heading, paragraphs, button_text=button_text, button_url=button_url))
 
 
 def _whatsapp(template_setting, phone, ref, variables):

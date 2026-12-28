@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light only">
+<title>{{ subject }}</title>
+</head>
+<body style="margin:0;padding:0;background:#f5f5f4;-webkit-text-size-adjust:100%;">
+{% if preheader %}<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#f5f5f4;">{{ preheader }}</div>{% endif %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f5f5f4;">
+  <tr>
+    <td align="center" style="padding:28px 12px 32px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
+        <tr>
+          <td style="padding:0 4px 16px;font-family:-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif;font-size:24px;font-weight:800;letter-spacing:-0.5px;color:#1c1917;">
+            <a href="{{ site_url }}" style="color:#1c1917;text-decoration:none;">sherehe<span style="color:#e8553d;">.</span></a>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#ffffff;border:1px solid #e7e5e4;border-radius:12px;padding:32px 28px;font-family:-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#1c1917;">
+{% block content %}{% endblock %}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:20px 4px 0;font-family:-apple-system,'Segoe UI',Inter,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.6;color:#a8a29e;">
+            Questions? Write to <a href="mailto:{{ support_email }}" style="color:#78716c;">{{ support_email }}</a><br>
+            Sherehe Tickets Kenya &middot; <a href="{{ site_url }}" style="color:#78716c;">sherehe.co.ke</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>

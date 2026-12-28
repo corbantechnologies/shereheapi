@@ -1,9 +1,8 @@
+from django.conf import settings
 import string
-import resend
 import logging
 import secrets
 from datetime import datetime
-from django.template.loader import render_to_string
 
 logger = logging.getLogger(__name__)
 
@@ -18,29 +17,20 @@ def generate_company_code():
 
 
 def send_company_created_email(user, company):
-    """
-    Send an email to the user that their company has been created
-    Notify the user of the company code
-    """
-    try:
-        email_body = render_to_string(
-            "company_created.html",
-            {
-                "user": user,
-                "company": company,
-                "current_year": current_year,
-            },
-        )
-        params = {
-            "from": "Sherehe <noreply@sherehe.co.ke>",
-            "to": [user.email],
-            "subject": "Your Sherehe Company Has Been Created",
-            "html": email_body,
-        }
-        response = resend.Emails.send(params)
-        logger.info(f"Email sent to {user.email}: {response}")
-        return response
+    """Confirms a new organization profile."""
+    from notifications.emails import send_message
 
-    except Exception as e:
-        logger.error(f"Failed to send email to {user.email}: {str(e)}")
-        return None
+    response = send_message(
+        user.email,
+        f"{company.name} is set up on Sherehe",
+        f"{company.name} is set up",
+        [
+            "Your organization profile is ready. Events you create are listed under it.",
+            "Add a logo, a banner and contact details so buyers know who is hosting.",
+        ],
+        rows=[("Organization", company.name), ("Code", company.company_code)],
+        button_text="Open my organization",
+        button_url=f"{settings.SITE_URL.rstrip('/')}/company/{company.reference}",
+    )
+    logger.info("Organization email to %s: %s", user.email, response)
+    return response
