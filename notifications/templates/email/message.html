@@ -1,0 +1,10 @@
+{% extends "email/base.html" %}
+{% block content %}
+{% include "email/_heading.html" with text=heading %}
+{% for p in paragraphs %}<p style="margin:0 0 12px;color:#57534e;">{{ p }}</p>
+{% endfor %}
+{% if rows %}{% include "email/_rows.html" %}{% endif %}
+{% if code %}<div style="margin:20px 0;padding:18px;background:#fafaf9;border:1px solid #e7e5e4;border-radius:8px;text-align:center;font-family:'SFMono-Regular',Menlo,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:8px;color:#1c1917;">{{ code }}</div>{% endif %}
+{% if button_url %}{% include "email/_button.html" with text=button_text url=button_url %}{% endif %}
+{% if note %}<p style="margin:20px 0 0;font-size:13px;color:#a8a29e;">{{ note }}</p>{% endif %}
+{% endblock %}
