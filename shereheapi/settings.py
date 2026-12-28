@@ -320,17 +320,17 @@ MARKETING_AGENCY_API_KEY = config("MARKETING_AGENCY_API_KEY", default="")  # ljk
 # Approved WhatsApp Utility template for ticket confirmations. Empty = tickets go by
 # email only (free-text WhatsApp is rejected by Meta outside a 24h session).
 LJK_TICKET_TEMPLATE_NAME = config("LJK_TICKET_TEMPLATE_NAME", default="")
-LJK_TICKET_TEMPLATE_LANGUAGE = config("LJK_TICKET_TEMPLATE_LANGUAGE", default="en")
+LJK_TICKET_TEMPLATE_LANGUAGE = config("LJK_TICKET_TEMPLATE_LANGUAGE", default="en_US")
 # Approved WhatsApp Authentication template for payout-number codes.
 LJK_OTP_TEMPLATE_NAME = config("LJK_OTP_TEMPLATE_NAME", default="")
-LJK_OTP_TEMPLATE_LANGUAGE = config("LJK_OTP_TEMPLATE_LANGUAGE", default="en")
+LJK_OTP_TEMPLATE_LANGUAGE = config("LJK_OTP_TEMPLATE_LANGUAGE", default="en_US")
 LJK_TIMEOUT_SECONDS = config("LJK_TIMEOUT_SECONDS", default=10, cast=int)
 # Optional Utility templates. Empty = that message goes by email only.
 # Reminder body: {{1}} name, {{2}} event, {{3}} date and time, {{4}} venue, {{5}} ticket link
 LJK_REMINDER_TEMPLATE_NAME = config("LJK_REMINDER_TEMPLATE_NAME", default="")
 # Waitlist body: {{1}} name, {{2}} event, {{3}} link to buy
 LJK_WAITLIST_TEMPLATE_NAME = config("LJK_WAITLIST_TEMPLATE_NAME", default="")
-LJK_EXTRA_TEMPLATE_LANGUAGE = config("LJK_EXTRA_TEMPLATE_LANGUAGE", default="en")
+LJK_EXTRA_TEMPLATE_LANGUAGE = config("LJK_EXTRA_TEMPLATE_LANGUAGE", default="en_US")
 
 # Payouts: organizers can request one any time, and the worker also creates one
 # automatically every Friday (after noon, Nairobi time) and whenever an event's

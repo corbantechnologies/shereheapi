@@ -14,4 +14,5 @@ urlpatterns = [
     path("api/v1/tickets/", include("tickets.urls")),
     path("api/v1/coupons/", include("coupons.urls")),
     path("api/v1/mpesa/", include("mpesa.urls")),
+    path("api/v1/notifications/", include("notifications.urls")),
 ]
