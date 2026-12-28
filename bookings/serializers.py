@@ -88,7 +88,7 @@ class BookingSerializer(serializers.ModelSerializer):
             if request.user.is_superuser or (
                 hasattr(request.user, "is_event_manager")
                 and request.user.is_event_manager
-                and instance.ticket_type.event.manager == request.user
+                and instance.ticket_type.event.manager_id == request.user.pk
             ):
                 is_manager = True
 
@@ -121,7 +121,8 @@ class BookingSerializer(serializers.ModelSerializer):
         return tickets_for_booking_page(obj, self.context)
 
     def get_refund(self, obj):
-        r = obj.refund_requests.order_by("-created_at").first()
+        # Sorted in Python so a prefetched list is used without another query.
+        r = max(obj.refund_requests.all(), key=lambda x: x.created_at, default=None)
         if not r:
             return None
         return {

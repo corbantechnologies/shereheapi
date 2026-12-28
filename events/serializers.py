@@ -81,6 +81,21 @@ class EventSerializer(serializers.ModelSerializer):
             "featured_rank",
         ]
 
+    def get_fields(self):
+        # Leave out what this reader can't see before it is built, instead of building
+        # every booking and ticket and dropping them afterwards (that made lists slow).
+        from events.prefetch import sees_private
+
+        fields = super().get_fields()
+        if not sees_private(self.context.get("request")):
+            for name in ("tickets", "tickets_sold", "gate_passcode", "coupons"):
+                fields.pop(name, None)
+        elif not self.context.get("include_event_tickets"):
+            # Every ticket of the event, each with its booking: only the event's own page
+            # asks for it. Lists carry the tickets inside each booking instead.
+            fields.pop("tickets", None)
+        return fields
+
     def to_representation(self, instance):
         representation = super().to_representation(instance)
         request = self.context.get("request")
@@ -90,7 +105,7 @@ class EventSerializer(serializers.ModelSerializer):
             if request.user.is_superuser or (
                 hasattr(request.user, "is_event_manager")
                 and request.user.is_event_manager
-                and instance.manager == request.user
+                and instance.manager_id == request.user.pk
             ):
                 is_manager = True
 
@@ -196,6 +211,8 @@ class EventSerializer(serializers.ModelSerializer):
     def get_tickets_sold(self, obj):
         from tickets.models import Ticket
 
+        if hasattr(obj, "_tickets_sold"):  # annotated by events.prefetch
+            return obj._tickets_sold
         # Count actual generated tickets to avoid discrepancy with pending bookings
         return Ticket.objects.filter(ticket_type__event=obj).count()
 

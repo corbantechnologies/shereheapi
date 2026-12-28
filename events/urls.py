@@ -32,6 +32,12 @@ urlpatterns = [
         name="platform-admin-stats",
     ),
     path("meta/", fv.EventMetaView.as_view(), name="event-meta"),
+    path("policy-templates/", fv.PolicyTemplateListCreateView.as_view(), name="policy-templates"),
+    path(
+        "policy-templates/<str:reference>/",
+        fv.PolicyTemplateDetailView.as_view(),
+        name="policy-template-detail",
+    ),
     path("sitemap/", fv.EventSitemapView.as_view(), name="event-sitemap"),
     path("promo/<slug:code>/", fv.PromoLinkOpenView.as_view(), name="promo-open"),
     path(

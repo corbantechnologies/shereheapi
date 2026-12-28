@@ -7,6 +7,13 @@ class TicketSerializer(serializers.ModelSerializer):
     qr_code = serializers.CharField(source="qr_code_url", read_only=True)
     booking_info = serializers.SerializerMethodField()
 
+    def get_fields(self):
+        fields = super().get_fields()
+        # Tickets listed inside their own booking don't repeat the booking on every ticket.
+        if self.context.get("compact_tickets"):
+            fields.pop("booking_info", None)
+        return fields
+
     class Meta:
         model = Ticket
         fields = [
@@ -64,7 +71,7 @@ class TicketSerializer(serializers.ModelSerializer):
             if request.user.is_superuser or (
                 hasattr(request.user, "is_event_manager")
                 and request.user.is_event_manager
-                and obj.ticket_type.event.manager == request.user
+                and obj.ticket_type.event.manager_id == request.user.pk
             ):
                 is_manager = True
 

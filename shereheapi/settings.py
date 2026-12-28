@@ -140,8 +140,32 @@ WSGI_APPLICATION = "shereheapi.wsgi.application"
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
-db_config = dj_database_url.config(default=config("DATABASE_URL", default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}"))
+db_config = dj_database_url.config(
+    default=config("DATABASE_URL", default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}"),
+    # Reuse database connections between requests instead of opening one per request.
+    conn_max_age=config("DB_CONN_MAX_AGE", default=60, cast=int),
+    conn_health_checks=True,
+)
 DATABASES = {"default": db_config}
+
+# Cache. With REDIS_URL (a Railway Redis service) every web worker and the worker process
+# share one cache: rate limits, the gate wrong-PIN lock, the M-Pesa token and the public
+# events list. Without it each process keeps its own memory cache, which still works.
+REDIS_URL = config("REDIS_URL", default="")
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+            "KEY_PREFIX": "sherehe",
+            "TIMEOUT": 300,
+        }
+    }
+else:
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+
+# Seconds the public events list and its category/town counts may be served from cache.
+PUBLIC_EVENTS_CACHE_SECONDS = config("PUBLIC_EVENTS_CACHE_SECONDS", default=60, cast=int)
 
 
 # Password validation

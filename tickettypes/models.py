@@ -55,6 +55,8 @@ class TicketType(UniversalIdModel, TimeStampedModel, ReferenceModel):
     @property
     def tickets_sold(self):
         """Seats paid for. `quantity_available` is the fixed capacity and is never reduced."""
+        if hasattr(self, "_sold"):  # annotated by events.prefetch
+            return self._sold or 0
         from django.db.models import Sum
 
         return (
@@ -67,6 +69,8 @@ class TicketType(UniversalIdModel, TimeStampedModel, ReferenceModel):
     @property
     def seats_taken(self):
         """Seats paid for plus seats held by unexpired PENDING bookings."""
+        if hasattr(self, "_taken"):  # annotated by events.prefetch
+            return self._taken or 0
         from bookings.inventory import seats_taken_for_ticket_type
 
         return seats_taken_for_ticket_type(self)

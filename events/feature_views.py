@@ -1,10 +1,11 @@
 """
 Browse, promotion and organizer tools added in Dec 2026:
 categories and towns, featured events, organizer pages, sitemap data, promo links,
-waitlist, gate staff PINs and the end-of-event sales report.
+waitlist, gate staff PINs, the end-of-event sales report and policy templates.
 """
 
 import csv
+import json
 import re
 import secrets
 from decimal import Decimal
@@ -23,11 +24,13 @@ from rest_framework.views import APIView
 from company.models import Company
 from company.permissions import is_owner_or_admin
 from events.catalog import CATEGORIES, TOWNS
+from events.policy_templates import BUILTIN as BUILTIN_POLICIES
 from events.models import (
     GATE_PIN_ALPHABET,
     Event,
     GateStaff,
     PayoutRequest,
+    PolicyTemplate,
     PromoLink,
     WaitlistEntry,
 )
@@ -68,15 +71,18 @@ class EventMetaView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
+        from events.public_cache import cached_public
+
+        return Response(cached_public(request, self._counts))
+
+    def _counts(self):
         qs = _upcoming_public()
         by_cat = dict(qs.values_list("category").annotate(n=Count("pk")))
         by_town = dict(qs.exclude(town="").values_list("town").annotate(n=Count("pk")))
-        return Response(
-            {
-                "categories": [{"name": c, "count": by_cat.get(c, 0)} for c in CATEGORIES],
-                "towns": [{"name": t, "count": by_town.get(t, 0)} for t in TOWNS],
-            }
-        )
+        return {
+            "categories": [{"name": c, "count": by_cat.get(c, 0)} for c in CATEGORIES],
+            "towns": [{"name": t, "count": by_town.get(t, 0)} for t in TOWNS],
+        }
 
 
 class EventSitemapView(APIView):
@@ -593,3 +599,109 @@ class EventReportView(APIView):
             for row in report["payouts"]:
                 w.writerow([row["date"], row["amount"], row["status"], "Yes" if row["automatic"] else "No", row["mpesa_reference"] or ""])
         return response
+
+
+# ---------------------------------------------------------------------------
+# Cancellation and refund policy templates
+# ---------------------------------------------------------------------------
+
+
+def _policy_row(t):
+    return {
+        "reference": t.reference,
+        "name": t.name,
+        "summary": "",
+        "content": t.content,
+        "is_builtin": False,
+        "updated_at": t.updated_at,
+    }
+
+
+def _clean_policy(request, partial=False):
+    errors, data = {}, {}
+    if "name" in request.data or not partial:
+        name = str(request.data.get("name", "")).strip()[:120]
+        if not name:
+            errors["name"] = "Give the policy a name."
+        data["name"] = name
+    if "content" in request.data or not partial:
+        content = request.data.get("content")
+        if isinstance(content, str):
+            try:
+                content = json.loads(content)
+            except ValueError:
+                pass
+        if not isinstance(content, dict) or not content.get("content"):
+            errors["content"] = "Write the policy first."
+        data["content"] = content
+    return data, errors
+
+
+class PolicyTemplateListCreateView(APIView):
+    """
+    GET  /api/v1/events/policy-templates/  Sherehe's samples, then the organizer's own.
+    POST {name, content}                    save the organizer's own for reuse.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        builtin = [
+            {
+                "reference": f"sherehe-{t['key']}",
+                "name": t["name"],
+                "summary": t["summary"],
+                "content": t["content"],
+                "is_builtin": True,
+            }
+            for t in BUILTIN_POLICIES
+        ]
+        own = [_policy_row(t) for t in PolicyTemplate.objects.filter(manager=request.user)]
+        return Response({"sherehe": builtin, "mine": own})
+
+    def post(self, request):
+        data, errors = _clean_policy(request)
+        if errors:
+            return Response(errors, status=400)
+        existing = PolicyTemplate.objects.filter(manager=request.user, name__iexact=data["name"]).first()
+        if existing:
+            # Saving under a name you already use updates that policy.
+            existing.content = data["content"]
+            existing.save(update_fields=["content", "updated_at"])
+            return Response(_policy_row(existing))
+        if PolicyTemplate.objects.filter(manager=request.user).count() >= 50:
+            return Response({"name": "You can keep up to 50 saved policies. Delete one first."}, status=400)
+        t = PolicyTemplate.objects.create(manager=request.user, **data)
+        return Response(_policy_row(t), status=201)
+
+
+class PolicyTemplateDetailView(APIView):
+    """PATCH {name?, content?} or DELETE /api/v1/events/policy-templates/<reference>/ (own only)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _get(self, request, reference):
+        return PolicyTemplate.objects.filter(manager=request.user, reference=reference).first()
+
+    def patch(self, request, reference):
+        t = self._get(request, reference)
+        if not t:
+            return Response({"error": "Policy not found"}, status=status.HTTP_404_NOT_FOUND)
+        data, errors = _clean_policy(request, partial=True)
+        if errors:
+            return Response(errors, status=400)
+        if "name" in data and (
+            PolicyTemplate.objects.filter(manager=request.user, name__iexact=data["name"]).exclude(pk=t.pk).exists()
+        ):
+            return Response({"name": "You already have a policy with this name."}, status=400)
+        for k, v in data.items():
+            setattr(t, k, v)
+        t.save()
+        return Response(_policy_row(t))
+
+    def delete(self, request, reference):
+        t = self._get(request, reference)
+        if not t:
+            return Response({"error": "Policy not found"}, status=status.HTTP_404_NOT_FOUND)
+        t.delete()
+        return Response(status=204)
