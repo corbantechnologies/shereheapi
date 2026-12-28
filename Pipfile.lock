@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "252b237e3ac07ba7c9916dff0eaade3f6ab86a4b525518417a1b24464d25161e"
+            "sha256": "715d841d19fb5b9b1edb4eea879b289180616d9de8cd06bf798630173527f19e"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -456,6 +456,15 @@
             "index": "pypi",
             "markers": "python_version >= '3.9' and python_version < '4.0'",
             "version": "==8.2"
+        },
+        "redis": {
+            "hashes": [
+                "sha256:16f2e22dff21d5125e8481515e386711a34cbec50f0e44413dd7d9c060a54e0f",
+                "sha256:ee7e1056b9aea0f04c6c2ed59452947f34c4940ee025f5dd83e6a6418b6989e4"
+            ],
+            "index": "pypi",
+            "markers": "python_version >= '3.8'",
+            "version": "==5.2.1"
         },
         "reportlab": {
             "hashes": [

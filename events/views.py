@@ -28,10 +28,21 @@ class EventListCreateView(generics.ListCreateAPIView):
         serializer.save(manager=self.request.user)
 
     def get_queryset(self):
-        qs = _visible_events(self.request, super().get_queryset()).prefetch_related(
-            "ticket_types"
-        )
+        from events.prefetch import prefetch_events, sees_private
+
+        qs = _visible_events(self.request, super().get_queryset())
+        qs = prefetch_events(qs, with_bookings=sees_private(self.request))
         return filter_events(self.request, qs)
+
+    def get_serializer_context(self):
+        return {**super().get_serializer_context(), "compact_tickets": True}
+
+    def list(self, request, *args, **kwargs):
+        from rest_framework.response import Response
+
+        from events.public_cache import cached_public
+
+        return Response(cached_public(request, lambda: super(EventListCreateView, self).list(request, *args, **kwargs).data))
 
 
 def filter_events(request, qs):
@@ -72,8 +83,15 @@ class EventRetrieveUpdateDestroyView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [IsEventManagerOwnerOrReadOnly]
     lookup_field = "event_code"
 
+    def get_serializer_context(self):
+        return {**super().get_serializer_context(), "include_event_tickets": True, "compact_tickets": True}
+
     def get_queryset(self):
+        from events.prefetch import prefetch_events, sees_private
+
         queryset = super().get_queryset()
+        if self.request.method in ("GET", "HEAD"):
+            queryset = prefetch_events(queryset, with_bookings=sees_private(self.request))
         user = self.request.user
         # Anyone can read a published event (organizers too, e.g. browsing other events).
         if self.request.method in ("GET", "HEAD", "OPTIONS"):

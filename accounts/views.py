@@ -102,7 +102,7 @@ class UserDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         return self.queryset.filter(
             username=self.request.user.username
-        ).prefetch_related("companies")
+        ).prefetch_related("companies__company_events")
 
 
 """

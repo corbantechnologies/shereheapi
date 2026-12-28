@@ -250,3 +250,25 @@ class EventReminder(models.Model):
 
     def __str__(self):
         return f"Reminder for {self.booking_id}"
+
+
+class PolicyTemplate(UniversalIdModel, TimeStampedModel, ReferenceModel):
+    """
+    An organizer's own saved cancellation and refund policy, reusable on any event of
+    theirs. Sherehe's ready-made samples live in events/policy_templates.py, not here.
+    """
+
+    manager = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="policy_templates"
+    )
+    name = models.CharField(max_length=120)
+    content = models.JSONField(help_text="Rich text (editor JSON), same shape as Event.refund_policy")
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["manager", "name"], name="unique_policy_template_name")
+        ]
+
+    def __str__(self):
+        return self.name

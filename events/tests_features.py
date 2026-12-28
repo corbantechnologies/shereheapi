@@ -265,3 +265,69 @@ class FeatureTests(TestCase):
         paid_booking(big, quantity=2)
         with self.settings(AUTO_PAYOUT_THRESHOLD=100000):
             self.assertEqual(create_automatic_payouts(thursday + datetime.timedelta(days=7)), 1)
+
+
+POLICY = {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "No refunds."}]}]}
+
+
+@test_settings
+@mock.patch("notifications.service.transaction.on_commit", lambda fn: None)
+@mock.patch("django.db.transaction.on_commit", lambda fn: None)
+class PolicyAndSpeedTests(TestCase):
+    def setUp(self):
+        self.org, self.company = make_organizer()
+        self.event = make_event(self.org, self.company)
+        self.tt = make_ticket_type(self.event, price=1000, quantity=500)
+        self.anon = client_for()
+        self.c = client_for(self.org)
+
+    def test_policy_templates_samples_and_own(self):
+        url = "/api/v1/events/policy-templates/"
+        self.assertEqual(self.anon.get(url).status_code, 401)
+        data = self.c.get(url).json()
+        self.assertGreaterEqual(len(data["sherehe"]), 4)
+        self.assertEqual(data["mine"], [])
+        self.assertEqual(self.c.post(url, {"name": "", "content": POLICY}, format="json").status_code, 400)
+        r = self.c.post(url, {"name": "Our usual", "content": POLICY}, format="json")
+        self.assertEqual(r.status_code, 201)
+        ref = r.json()["reference"]
+        # Same name again updates instead of making a second copy.
+        self.assertEqual(self.c.post(url, {"name": "our usual", "content": POLICY}, format="json").status_code, 200)
+        self.assertEqual(len(self.c.get(url).json()["mine"]), 1)
+        # Another organizer can't see or change it.
+        other, _ = make_organizer(email="other@test.local")
+        oc = client_for(other)
+        self.assertEqual(oc.get(url).json()["mine"], [])
+        self.assertEqual(oc.delete(f"{url}{ref}/").status_code, 404)
+        r = self.c.patch(f"{url}{ref}/", {"name": "Renamed"}, format="json")
+        self.assertEqual(r.json()["name"], "Renamed")
+        self.assertEqual(self.c.delete(f"{url}{ref}/").status_code, 204)
+
+    def test_lists_stay_fast_with_many_bookings(self):
+        for i in range(30):
+            paid_booking(self.tt, quantity=2, phone=f"2547000000{i:02d}")
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        for client, url in [
+            (self.anon, "/api/v1/events/"),
+            (self.c, "/api/v1/events/"),
+            (self.c, f"/api/v1/company/{self.company.reference}/"),
+            (self.c, f"/api/v1/auth/{self.org.username}/"),
+        ]:
+            with CaptureQueriesContext(connection) as q:
+                r = client.get(url)
+            self.assertEqual(r.status_code, 200, url)
+            self.assertLess(len(q), 20, f"{url} ran {len(q)} queries")
+        # Buyers never see other people's bookings or tickets in the list.
+        row = self.anon.get("/api/v1/events/").json()["results"][0]
+        self.assertNotIn("tickets", row)
+        self.assertNotIn("bookings", row["ticket_types"][0])
+
+    def test_public_list_cache_clears_when_an_event_changes(self):
+        before = self.anon.get("/api/v1/events/").json()["results"][0]["name"]
+        self.event.name = "Renamed event"
+        self.event.save()
+        after = self.anon.get("/api/v1/events/").json()["results"][0]["name"]
+        self.assertNotEqual(before, after)
+        self.assertEqual(after, "Renamed event")

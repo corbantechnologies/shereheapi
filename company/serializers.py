@@ -55,3 +55,29 @@ class CompanySerializer(serializers.ModelSerializer):
         company = super().create(validated_data)
         send_company_created_email(company.manager, company)
         return company
+
+
+class CompanySummarySerializer(serializers.ModelSerializer):
+    """
+    Companies as the signed-in account carries them (menu, company switcher, overview).
+    Events are listed by name only: the full events with bookings load on the company's
+    own pages, so sign-in and every portal page stay fast.
+    """
+
+    company_events = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Company
+        fields = ["name", "company_code", "logo", "city", "reference", "company_events"]
+
+    def get_company_events(self, obj):
+        return [
+            {
+                "event_code": e.event_code,
+                "name": e.name,
+                "start_date": e.start_date,
+                "is_published": e.is_published,
+                "is_closed": e.is_closed,
+            }
+            for e in obj.company_events.all()
+        ]

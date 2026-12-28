@@ -176,7 +176,7 @@ class CouponSerializer(serializers.ModelSerializer):
             if request.user.is_superuser or (
                 hasattr(request.user, "is_event_manager")
                 and request.user.is_event_manager
-                and instance.event.manager == request.user
+                and instance.event.manager_id == request.user.pk
             ):
                 is_manager = True
 

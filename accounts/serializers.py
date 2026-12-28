@@ -16,7 +16,7 @@ from accounts.validators import (
     validate_password_uppercase,
 )
 from company.models import Company
-from company.serializers import CompanySerializer
+from company.serializers import CompanySummarySerializer
 
 User = get_user_model()
 
@@ -38,7 +38,7 @@ class BaseUserSerializer(serializers.ModelSerializer):
         ],
     )
     avatar = serializers.ImageField(required=False, use_url=True)
-    companies = CompanySerializer(many=True, read_only=True)
+    companies = CompanySummarySerializer(many=True, read_only=True)
 
     class Meta:
         model = User

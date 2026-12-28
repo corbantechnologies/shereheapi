@@ -33,6 +33,16 @@ class TicketTypeSerializer(serializers.ModelSerializer):
             "tickets_sold",
         ]
 
+    def get_fields(self):
+        from events.prefetch import sees_private
+
+        fields = super().get_fields()
+        if not sees_private(self.context.get("request")) or self.context.get("skip_bookings"):
+            fields.pop("bookings", None)
+            if not sees_private(self.context.get("request")):
+                fields.pop("tickets_sold", None)
+        return fields
+
     def to_representation(self, instance):
         representation = super().to_representation(instance)
         request = self.context.get("request")
@@ -42,7 +52,7 @@ class TicketTypeSerializer(serializers.ModelSerializer):
             if request.user.is_superuser or (
                 hasattr(request.user, "is_event_manager")
                 and request.user.is_event_manager
-                and instance.event.manager == request.user
+                and instance.event.manager_id == request.user.pk
             ):
                 is_manager = True
 
