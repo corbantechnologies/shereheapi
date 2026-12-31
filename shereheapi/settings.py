@@ -230,9 +230,9 @@ REST_FRAMEWORK = {
     "DEFAULT_FILTER_BACKENDS": ["django_filters.rest_framework.DjangoFilterBackend"],
     # Rate limits. Scoped rates apply to views that set throttle_scope.
     "DEFAULT_THROTTLE_CLASSES": [
-        "rest_framework.throttling.AnonRateThrottle",
-        "rest_framework.throttling.UserRateThrottle",
-        "rest_framework.throttling.ScopedRateThrottle",
+        "shereheapi.throttling.RealAnonRateThrottle",
+        "shereheapi.throttling.RealUserRateThrottle",
+        "shereheapi.throttling.RealScopedRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
         "anon": config("THROTTLE_ANON", default="120/min"),
@@ -246,8 +246,18 @@ REST_FRAMEWORK = {
     },
 }
 
-# Behind a proxy (Railway/Render/Heroku), DRF identifies clients by X-Forwarded-For.
-REST_FRAMEWORK["NUM_PROXIES"] = config("NUM_PROXIES", default=1, cast=int)
+# Who is calling, for rate limits (shereheapi/client_ip.py). Railway's edge sets
+# X-Real-IP and passes X-Forwarded-For through unchecked (callers can fake it),
+# so on Railway the address comes from X-Real-IP. With Cloudflare in front set
+# CLIENT_IP_HEADER=HTTP_CF_CONNECTING_IP. NUM_PROXIES only counts when no header is set.
+ON_RAILWAY = bool(config("RAILWAY_ENVIRONMENT_NAME", default="") or config("RAILWAY_PROJECT_ID", default=""))
+CLIENT_IP_HEADER = config("CLIENT_IP_HEADER", default="HTTP_X_REAL_IP" if ON_RAILWAY else "")
+REST_FRAMEWORK["NUM_PROXIES"] = config("NUM_PROXIES", default=0, cast=int)
+
+# Emails anyone can trigger without signing in (password reset): per address
+# and overall hourly caps (shereheapi/email_caps.py).
+EMAIL_CAP_PER_ADDRESS = config("EMAIL_CAP_PER_ADDRESS", default=3, cast=int)
+EMAIL_CAP_PER_HOUR = config("EMAIL_CAP_PER_HOUR", default=200, cast=int)
 
 # Uploaded images (event images, organizer logos and banners).
 # With a Railway bucket (BUCKET, ENDPOINT, REGION, ACCESS_KEY_ID, SECRET_ACCESS_KEY, as the
