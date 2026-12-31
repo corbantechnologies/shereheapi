@@ -134,6 +134,10 @@ class PasswordResetSerializer(serializers.Serializer):
         user = User.objects.filter(email__iexact=email).first()
         if not user:
             return
+        from shereheapi.email_caps import allow_email
+
+        if not allow_email("password_reset", user.email):
+            return  # capped: same answer, no email (and the last code stays valid)
 
         # Generate 6-digit code
         alphabet = string.digits
